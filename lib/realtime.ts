@@ -85,8 +85,6 @@ export function applyRealtime(route: Route, results: PlanResults, headways: Head
     const times = keys(ride).flatMap((k) => sched.scheduled?.[k] ?? []).sort((a, b) => a - b);
     const src: [number, string][] = ride.routeIds.flatMap((id) => [...(sched.scheduled?.[`${id}:${ride.stationId}`] ?? []), ...(sched.pending?.[`${id}:${ride.stationId}`] ?? [])].map((m): [number, string] => [m, id]));
     const next = { ...leg, ...(freq ? { intervalMin: 1 / freq } : {}), ...(times.length ? { timetableMin: times } : {}) };
-    const pend = keys(ride).flatMap((k) => sched.pending?.[k] ?? []).sort((a, b) => a - b); // 환승 구간도: 실시간에 안 보이는 버스
-    if (pend.length) Object.assign(next, { pendingMin: pend });
     const est = ride.routeIds.map((id) => sched.estMin?.[`${id}:${ride.stationId}`]).filter((v): v is number => v !== undefined);
     if (est.length) Object.assign(next, { estMin: Math.min(...est) });
     // 단순화: 이 구간의 정류장당 평균 소요(탑승 시간 ÷ 정류장 수)를 버스가 오는 길에도 씀, 신호·정차 편차는 무시
@@ -95,6 +93,14 @@ export function applyRealtime(route: Route, results: PlanResults, headways: Head
     // 서버가 시간표로 잰 분(rtMin)이 있으면 그것을, 없으면 정류장 수 × 평균 (시간표 없는 노선)
     const minsOf = (id: string): number[] => { const k = `${id}:${ride.stationId}`, v = results[k]; return Array.isArray(v) ? sched.rtMin?.[k] ?? v.map((n) => n * perStop) : []; };
     const mins = ride.routeIds.flatMap(minsOf).sort((a, b) => a - b);
+    // 실시간에 안 보이는 버스(아직 기점 출발 전). 같은 노선에서 출발 전 버스는 이미 달리는 그 노선 버스보다 먼저 올 수 없다:
+    // 시간표상 출발 전인데 실시간 버스보다 이르면 시간표가 틀린 것(그 버스가 벌써 떠난 것)이라 뺀다. 그래야 실시간이 기준이 된다 (2026-12-02)
+    const pendOf = (id: string) => { const p = sched.pending?.[`${id}:${ride.stationId}`] ?? [], m = minsOf(id); return m.length ? p.filter((x) => x > Math.max(...m)) : p; };
+    const pend = ride.routeIds.flatMap(pendOf).sort((a, b) => a - b); // 환승 구간도
+    if (pend.length) Object.assign(next, { pendingMin: pend });
+    // 같은 구간의 다른 가지 노선 중 실시간을 못 받은 노선(조회 칸 밖·실패)은 그 노선만 시간표로 (실시간을 받은 노선의 시간표는 안 씀)
+    const untracked = found.length ? ride.routeIds.filter((id) => !Array.isArray(results[`${id}:${ride.stationId}`])).flatMap((id) => sched.scheduled?.[`${id}:${ride.stationId}`] ?? []).sort((a, b) => a - b) : [];
+    if (untracked.length) Object.assign(next, { untrackedMin: untracked });
     for (const id of ride.routeIds) for (const m of minsOf(id)) src.push([m, id]);
     if (src.length) Object.assign(next, { src });
     if (!mins.length && found.length && i === 0) noBusNow = true;

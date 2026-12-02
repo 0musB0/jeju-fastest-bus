@@ -24,6 +24,7 @@ test('결과 코드가 00이 아니면 오류 이유', () => {
 
 import { applyRealtime, rideKeys, tripsToRoutes, headwayMin } from './realtime.ts';
 import type { Route } from './odsay.ts';
+import { arrivalMin } from './eta.ts';
 
 const route: Route = {
   candidate: { legs: [{ walkBeforeMin: 3, rideMin: 12 }], walkAfterMin: 2 },
@@ -165,4 +166,22 @@ test('종점 추정 연결: schedules.estMin이 첫 구간 estMin으로 들어�
   assert.equal(r.candidate.legs[0].estMin, 7.5);
   const eta = arrivalMin(r.candidate)!;
   assert.deepEqual({ min: eta.min, how: eta.boards[0].how, source: eta.source }, { min: 20.5, how: 'estimate', source: 'estimate' });
+});
+
+test('실시간 우선: 같은 노선의 출발 전(pending) 버스가 실시간 버스보다 이르면 시간표가 틀린 것이라 뺀다, 다른 가지는 남김', () => {
+  const k1 = '405136501:405000153', k2 = '405146501:405000153';
+  const r = applyRealtime(route, { [k1]: [4], [k2]: [] }, {}, { rtMin: { [k1]: [8] }, pending: { [k1]: [5, 30], [k2]: [6] } });
+  assert.deepEqual(r.candidate.legs[0].pendingMin, [6, 30]); // 365의 5분(실시간 8분 버스보다 이름)은 버림
+  // 첫 구간: 365 실시간 8분이 기준 (예전에는 시간표 5분 버스를 먼저 골랐다)
+  const only = applyRealtime(route, { [k1]: [4] }, {}, { rtMin: { [k1]: [8] }, pending: { [k1]: [5, 30] } });
+  assert.deepEqual(arrivalMin(only.candidate)?.boards[0], { at: 8, atStop: 3, how: 'realtime' });
+});
+
+test('같은 구간에서 실시간을 못 받은 가지 노선은 그 노선 시간표만 쓴다', () => {
+  const k1 = '405136501:405000153', k2 = '405146501:405000153';
+  const r = applyRealtime(route, { [k1]: [] }, {}, { scheduled: { [k1]: [7], [k2]: [12, 40] } });
+  assert.deepEqual(r.candidate.legs[0].untrackedMin, [12, 40]); // 365는 실시간을 받았으니 그 시간표(7분)는 안 씀
+  assert.deepEqual(arrivalMin(r.candidate)?.boards[0], { at: 12, atStop: 3, how: 'timetable' });
+  // 실시간을 하나도 못 받았으면 untracked가 아니라 기존 시간표 전체
+  assert.equal(applyRealtime(route, {}, {}, { scheduled: { [k2]: [12] } }).candidate.legs[0].untrackedMin, undefined);
 });
