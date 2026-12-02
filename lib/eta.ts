@@ -6,6 +6,7 @@ export type BusLeg = {
   nextBusesMin?: number[]; // ① 실시간: 지금부터 몇 분 뒤 도착하는지 (가까운 순)
   timetableMin?: number[]; // ② 시간표: 지금부터 몇 분 뒤 이 정류장에 오는지 (가까운 순)
   pendingMin?: number[]; // 시간표 버스 중 아직 기점을 떠나지 않아 실시간에 안 보이는 것
+  untrackedMin?: number[]; // 같은 구간의 가지 노선 중 실시간을 못 받은 노선의 시간표 (실시간을 받은 노선이 있을 때만)
   estMin?: number; // ①-2 종점 추정: 종점에서 아직 출발 전인 버스가 이 정류장에 닿는 시각 (terminalEstimateMin, 실시간 위치 기반이라 시간표보다 먼저 씀)
   intervalMin?: number; // ③ 배차 간격 (시간표가 없을 때)
   rideMin: number;
@@ -40,7 +41,10 @@ export function arrivalMin(c: Candidate): { min: number; source: WaitSource; boa
     const pend = live ? leg.pendingMin?.find(canBoard) : undefined;
     // 환승 구간(i>0)은 시간표 pending이 더 빨라도 실시간 버스가 있으면 실시간 (342→182→301 182가 '19분 뒤 시간표'로 나옴, 2026-11-17)
     // 실시간 버스를 다 못 타면 그 뒤 시간표 버스 (시간표의 출발 순번 어림이 틀려 pending에서 빠진 버스 대비)
-    const scheduled = leg.timetableMin?.find((b) => canBoard(b) && (!live || (buses.length > 0 && b > buses[buses.length - 1])));
+    const after = leg.timetableMin?.find((b) => canBoard(b) && (!live || (buses.length > 0 && b > buses[buses.length - 1])));
+    // 실시간을 못 받은 가지 노선은 그 노선 시간표대로 (조회 칸 밖이라 버스가 안 보였을 뿐 오는 버스를 버리지 않게)
+    const loose = live ? leg.untrackedMin?.find(canBoard) : undefined;
+    const scheduled = after === undefined ? loose : loose === undefined ? after : Math.min(after, loose);
     // 종점 추정은 시간표보다 정확하다 (실시간 위치로 잰 값). 실시간 버스가 없는 첫 구간에서만 쓴다
     const est = i === 0 && bus === undefined && leg.estMin !== undefined && canBoard(leg.estMin) ? leg.estMin : undefined;
     let board: number;

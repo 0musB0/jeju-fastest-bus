@@ -54,7 +54,7 @@ export async function GET(req: Request) {
   if (blocked) return blocked;
   const { stationName, stationById, routeById, index, tableOf, rideMin } = getPlanData();
   const p = new URL(req.url).searchParams;
-  // q = ODsay 경로의 첫 버스, later = 환승 버스 (환승 버스는 시간표만 쓰므로 실시간 조회는 안 함)
+  // q = ODsay 경로의 첫 버스, later = 환승 버스 (둘 다 칸이 남으면 실시간 조회)
   const parse = (v: string | null) => (v ?? '').split(',').map((x) => x.split(':'))
     .filter(([r, s]) => ID.test(r ?? '') && !!routeById.get(r)?.stops.includes(s)).slice(0, MAX_PAIRS);
   // pin = 화면에서 따라가는 경로의 구간들: 실시간 칸에 가장 먼저 넣는다 (타고 가는 중에도 환승 버스를 실시간으로)
@@ -67,27 +67,32 @@ export async function GET(req: Request) {
   const tripFirst = trips.flatMap((t) => t.legs[0].routeIds.map((r) => [r, t.legs[0].fromId]));
   const tripLater = trips.flatMap((t) => t.legs.slice(1).flatMap((l) => l.routeIds.map((r) => [r, l.fromId])));
 
-  // 실시간 칸(MAX_ROUTES): 따라가는 경로, ODsay 첫 버스, 상위 후보의 첫 구간·환승 구간, ODsay 환승 버스, 나머지 후보 순.
+  // 실시간 칸(MAX_ROUTES): 따라가는 경로, 상위 후보의 모든 구간, ODsay 첫 버스·환승 버스, 나머지 후보 순.
   // 한 정류장에 같은 번호의 가지 노선이 여럿 서면(201-12·201-14·201-20, 212-2·212-4) 버스 위치는 가지 노선마다 따로 온다.
-  // 그래서 구간마다 60분 안에 올 가지 노선을 3개까지 차례로 넣는다. 같은 구간은 한 번만.
+  // 그래서 구간마다 60분 안에 올 가지 노선을 3개까지 넣는다. 같은 구간은 한 번만.
   // 한 구간의 노선은 시간표상 곧 오는 것부터 조회한다. 예전에는 목록 첫 노선만 봐서 밤에만 다니는 201-18을 아침에 조회하고,
   // 2정류장 앞에 와 있던 201-12 버스를 놓쳤다 (온평초, 2026-11-02). 시간표가 없는 노선은 중간 순서.
+  // at = 그 정류장에 닿기까지 최소 분(앞 구간 걷기+탑승). 환승 구간은 "지금" 곧 오는 가지가 아니라 내가 닿을 때 곧 오는 가지를 조회한다
   const date = new Date(), now = kstMinutes(date), today = kstDay(date);
-  const soon = (r: string, s: string) => {
+  const soon = (r: string, s: string, at = 0) => {
     const route = routeById.get(r), e = tableOf(route), ord = route?.stops.indexOf(s) ?? -1;
-    return e && ord >= 0 ? (arrivals(e, ord, now, 180, today)[0] ?? 9999) : 500;
+    return e && ord >= 0 ? (arrivals(e, ord, now + at, 180, today)[0] ?? 9999) : 500;
   };
-  const bySoon = (ids: string[], s: string) => [...ids].sort((a, b) => soon(a, s) - soon(b, s));
+  const legIds = (ids: string[], s: string, at = 0) => [...ids].sort((a, b) => soon(a, s, at) - soon(b, s, at))
+    .filter((r, i) => i === 0 || soon(r, s, at) <= 60).slice(0, 3);
   // ODsay 경로도 같은 정류장의 가지 노선들이 따로 들어오므로 정류장·번호로 묶어 같은 규칙을 쓴다
-  const legIds = (ids: string[], s: string) => bySoon(ids, s).filter((r, i) => i === 0 || soon(r, s) <= 60).slice(0, 3);
   const grouped = (ps: string[][]) => [...Map.groupBy(ps, ([r, st]) => `${st}:${routeById.get(r)?.no.split('-')[0]}`).values()]
     .flatMap((g) => legIds(g.map(([r]) => r), g[0][1]));
+  // 후보의 구간마다 가장 곧 올 가지 노선을 먼저 모두 넣고, 둘째·셋째 가지는 그다음.
+  // 예전에는 상위 6개 후보의 첫 구간 가지(최대 3개씩)를 다 넣은 뒤에 환승 구간을 넣어서, 칸이 차면 환승 구간이 시간표로 남았다 (2026-12-02)
+  const tripIds = (ts: Trip[]) => {
+    const per = ts.flatMap((t) => { let at = 0; return t.legs.map((l) => { at += l.walkBeforeMin; const ids = legIds(l.routeIds, l.fromId, at); at += l.rideMin; return ids; }); });
+    return [0, 1, 2].flatMap((k) => per.flatMap((ids) => ids[k] ?? []));
+  };
   const routeIds: string[] = [];
-  // 상위 후보는 환승 구간까지 실시간으로 (첫 구간 전부를 먼저 넣으면 환승 구간이 칸에 못 들었다), 나머지 후보는 그다음
-  const firstIds = (ts: Trip[]) => ts.flatMap((t) => legIds(t.legs[0].routeIds, t.legs[0].fromId));
-  const laterIds = (ts: Trip[]) => ts.flatMap((t) => t.legs.slice(1).flatMap((l) => legIds(l.routeIds, l.fromId)));
   const top = trips.slice(0, TOP_TRIPS), rest = trips.slice(TOP_TRIPS);
-  for (const r of [...grouped(pinPairs), ...grouped(pairs), ...firstIds(top), ...laterIds(top), ...grouped(laterPairs), ...firstIds(rest), ...laterIds(rest)]) {
+  // ODsay 쌍은 우리 후보 뒤: 첫 검색의 ODsay 쌍(최대 30개, 서지 않는 정류장 거르기 전)이 칸을 먼저 채워 첫 검색만 실시간이 비었다 (2026-12-02)
+  for (const r of [...grouped(pinPairs), ...tripIds(top), ...grouped(pairs), ...grouped(laterPairs), ...tripIds(rest)]) {
     if (routeIds.length < MAX_ROUTES && !routeIds.includes(r)) routeIds.push(r);
   }
   // 제주 서버는 동시에 여러 개를 보내면 전부 3초를 넘긴다(실측). 2개씩 나눠 보낸다.

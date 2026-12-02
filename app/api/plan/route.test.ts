@@ -110,3 +110,17 @@ test('rtMin: busopen 1-based stationOrd를 timetable 0-based 인덱스로 맞춰
   assert.notEqual(expected, buggy);
   assert.deepEqual(j.rtMin[key], [expected]);
 });
+
+test('실시간 칸: ODsay 쌍이 많아도 상위 후보의 환승 구간까지 먼저 조회한다', async () => {
+  mockBusopen();
+  // 공항 → 중문: 환승 후보가 많은 구간
+  const qs = 'from=33.5070,126.4934&to=33.2489,126.4113&lite=1';
+  const base = await (await call(qs)).json();
+  const tops = (base.trips as { legs: { routeIds: string[]; fromId: string }[] }[]).slice(0, 3);
+  assert.ok(tops.some((t) => t.legs.length > 1));
+  // 첫 검색처럼 ODsay 첫 버스 쌍 30개(우리 후보와 무관한 노선)를 같이 보낸다
+  const used = new Set(tops.flatMap((t) => t.legs.flatMap((l) => l.routeIds)));
+  const odsay = allRoutes.filter((r) => !used.has(r.id) && r.stops.length > 3).slice(0, 30).map((r) => `${r.id}:${r.stops[1]}`).join(',');
+  const j = await (await call(`${qs}&q=${odsay}`)).json();
+  for (const t of tops) for (const l of t.legs) assert.ok(l.routeIds.some((id) => Array.isArray(j.results[`${id}:${l.fromId}`])), `${l.fromId} 구간 실시간 없음`);
+});
