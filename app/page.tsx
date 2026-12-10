@@ -20,7 +20,7 @@ export default function Home() {
   const [from, setFrom] = useState<Place | null>(null);
   const [to, setTo] = useState<Place | null>(null);
   const { me, meRef, heading } = useMyLocation(!!(from && to)); // 경로 지도가 떠 있는 동안만 GPS
-  const { routes, at, msg, rtWhy, held, pin, setSelKey, sel, walkMin, walkPath, walkFirst, walkSel, busAt, toggleFollow } = usePlanner({ from, to, setFrom, setTo, meRef });
+  const { failed, retry, routes, at, msg, rtWhy, held, pin, setSelKey, sel, walkMin, walkPath, walkFirst, walkSel, busAt, toggleFollow } = usePlanner({ from, to, setFrom, setTo, meRef });
   const rtDown = !!rtWhy; // 실시간 서버가 응답하지 않아 시간표로만 계산했는지
   const [opened, setOpened] = useState<string[]>([]); // 버스 번호를 다 펼친 경로 구간
   return (
@@ -46,6 +46,7 @@ export default function Home() {
       )}
       {at && held && !pin && <p className="muted">타려던 버스가 정류장을 지나서 탄 것으로 봐요. 탄 버스 위치와 갈아탈 버스를 20초마다 실시간으로 다시 계산해요. 아래 다른 경로는 지금 내 위치에서 찾아요. 처음 출발지로 새로 찾으려면 출발지를 다시 고르세요.</p>}
       {at && pin && <p className="muted">{held ? '타려던 버스가 정류장을 지나서 탄 것으로 봐요. 탄 버스 위치와 갈아탈 버스를 계속 실시간으로 다시 계산해요.' : '맨 위 경로를 따라가요. 타려던 버스가 지나가면 그때 계산으로 고정해요.'} 아래는 20초마다 새로 찾은 경로예요.</p>}
+      {at && routes.length > 0 && failed && <p className="warn">자동 갱신을 못 했어요. 위 결과는 {kstClock(at)} 계산이에요. <button type="button" onClick={retry}>다시 계산</button></p>}
       {at && routes.length > 0 && rtDown && <p className="warn">{rtWhy}</p>}
       {walkFirst && (
         <article className={`box result best${walkSel ? ' sel' : ''}`} role="button" tabIndex={0} aria-pressed={walkSel} onClick={() => setSelKey('walk')}

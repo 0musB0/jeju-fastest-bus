@@ -22,7 +22,7 @@
 
 ```
 app/page.tsx          화면 조립(클라이언트, 약 75줄): 출발·도착 칸 + 지도 + 경로 카드 목록 + 안내 글 + 결과 아래 애드센스 1자리(NEXT_PUBLIC_ADSENSE_CLIENT·_SLOT 둘 다 있을 때만). 상태·계산은 아래 hook에 있음
-app/usePlanner.ts     길찾기 상태와 계산 전부: 장소 검색 → ODsay 직접 호출 → /api/plan → rankRoutes → 표시, 20초(REFRESH_MS)마다 lite 재계산, "이 경로로 갈게요" 따라가기·탄 뒤 고정·저장 복원(localStorage)
+app/usePlanner.ts     길찾기 상태와 계산 전부: 장소 검색 → ODsay 직접 호출 → /api/plan → rankRoutes → 표시, 20초(REFRESH_MS)마다 lite 재계산(탭 복귀·bfcache·online 때 20초 넘게 묵었으면 즉시, 5분(RESEARCH_MS) 넘으면 새 검색, 갱신 실패는 failed로 화면에 알림), "이 경로로 갈게요" 따라가기·탄 뒤 고정·저장 복원(localStorage)
 app/useMyLocation.ts  GPS 위치·나침반 방향 (지도가 뜬 동안만)
 app/PlacePicker.tsx   출발·도착 칸: 장소 검색, 현재 위치, 지도에서 고르기, 즐겨찾기(localStorage, 도착지만)
 app/RouteCard.tsx     경로 카드 하나 = 시간 막대(Bar) + 세로 줄(고른 카드만 전부) + 따라가기 버튼 (그리기만)
