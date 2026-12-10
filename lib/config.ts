@@ -33,3 +33,11 @@ export const RESEARCH_MS = 5 * 60_000; // 돌아왔을 때 결과가 이보다 �
 export const REFRESH_MS = 20_000; // 화면이 실시간·시간표를 다시 계산하는 주기 (lib/guard.ts의 분당 상한은 이 주기를 기준으로 잡음)
 export const WALK_TREE_M = 3000; // 걷는 길을 따라 재는 최대 반경, 버스 없이 걸어가는 경로를 보여주는 최대 거리
 export const KAKAO_TIMEOUT_MS = 3000; // 카카오 장소 검색 응답 제한 시간
+
+// 탄 버스 찾기 (lib/onbus.ts): 내 위치와 실시간 버스 위치가 겹치는 버스를 칩으로 보여준다
+export const ONBUS_ACC_M = 80; // GPS 정확도(m)가 이보다 나쁘면 찾지 않는다 (엉뚱한 버스와 겹침)
+export const ONBUS_SPEED_MS = 3; // 이보다 느리면(걷는 중·정류장 대기) 버스를 탄 것으로 보지 않는다 (m/초, 약 11km/h)
+export const ONBUS_NEAR_M = 50; // 노선 선에서 이 거리 + GPS 정확도 안이어야 그 노선 위에 있다고 본다
+export const ONBUS_STOPS = 1; // 내 위치와 버스 위치가 이 정류장 수 안이면 겹친다
+export const ONBUS_HEADING_DEG = 90; // 내 진행 방향과 노선 방향이 이보다 어긋나면 반대 방향 노선으로 본다
+export const ONBUS_MAX_ROUTES = 10; // 실시간을 조회할 후보 노선 수 (가까운 순)

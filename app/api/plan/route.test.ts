@@ -124,3 +124,27 @@ test('실시간 칸: ODsay 쌍이 많아도 상위 후보의 환승 구간까지
   const j = await (await call(`${qs}&q=${odsay}`)).json();
   for (const t of tops) for (const l of t.legs) assert.ok(l.routeIds.some((id) => Array.isArray(j.results[`${id}:${l.fromId}`])), `${l.fromId} 구간 실시간 없음`);
 });
+
+test('me: 움직이며 노선 위에 있고 그 구간에 버스가 있으면 탄 버스 후보, 걷는 중이면 빈 결과', async () => {
+  const tt = data<Record<string, unknown>>('timetable.json');
+  // 시간표가 없는 노선(지금 운행 중인지 거르지 않는 노선)의 4번째~5번째 정류장 사이, 버스가 5번째(ord 5)에 있는 응답
+  const mine = (r: typeof route) => `${(stations.get(r.stops[4])!.lat + stations.get(r.stops[5])!.lat) / 2},${(stations.get(r.stops[4])!.lng + stations.get(r.stops[5])!.lng) / 2}`;
+  globalThis.fetch = (async (url: string) => {
+    const stops = allRoutes.find((x) => x.id === new URL(url).searchParams.get('route'))?.stops ?? [];
+    const items = stops.map((id, i) => `<item><plateNo>${i === 4 ? '제주79아1234' : 'null'}</plateNo><stationId>${id}</stationId><stationOrd>${i + 1}</stationOrd></item>`).join('');
+    return new Response(`<response><header><resultCode>00</resultCode></header><body><items>${items}</items></body></response>`);
+  }) as typeof fetch;
+  // 큰길은 조회 상한(가까운 순)에 걸려 못 들어올 수 있으니, 한 노선이라도 맞으면 되도록 여러 노선으로 본다
+  const pool = allRoutes.filter((x) => x.stops.length >= 12 && !tt[x.id] && x.stops.slice(4, 6).every((s) => stations.has(s))).slice(0, 25);
+  let found = 0;
+  for (const r of pool) {
+    const j = await (await call(`me=${mine(r)}&acc=10&spd=10`)).json();
+    const hit = j.onBus.find((x: { routeIds: string[] }) => x.routeIds.includes(r.id));
+    if (hit) { found++; assert.equal(hit.next.id, r.stops[5]); }
+  }
+  assert.ok(found > 0, `후보가 한 번도 안 나옴 (${pool.length}개 노선)`);
+  const r0 = pool[0];
+  assert.deepEqual(await (await call(`me=${mine(r0)}&acc=10&spd=1.4`)).json(), { onBus: [] }); // 걷는 중
+  assert.deepEqual(await (await call(`me=${mine(r0)}&acc=500&spd=10`)).json(), { onBus: [] }); // GPS 부정확
+  assert.deepEqual(await (await call('me=0,0&spd=10')).json(), { onBus: [] }); // 제주 밖
+});

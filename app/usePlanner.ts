@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { kstMinutes } from '@/lib/timetable';
 import { pace, passed, riding, searchOrigin, shift, walking, type Followed, type Frozen } from '@/lib/follow';
 import { parseOdsay, type Pt, type Route } from '@/lib/odsay';
+import type { OnBus } from '@/lib/onbus';
 import { rideKeys, stopKeys, onOurRoutes, withOurWalks, type Headways, type PlanResults, type Schedules } from '@/lib/realtime';
 import { rankRoutes } from '@/lib/rank';
 import { clock12, routeKey } from '@/lib/format';
@@ -12,6 +13,7 @@ import { loadPinned, loadTrip, PINNED, SAVED } from './saved';
 import type { Place } from '@/lib/storage';
 
 type Ranked = Followed;
+export const ONBUS_NOTE = (no: string) => `${no}번 탄 버스의 다음 정류장`; // 출발지 Place.address: 화면이 안내 문구를 띄우는 표시
 const ODSAY_KEY = process.env.NEXT_PUBLIC_ODSAY_KEY ?? '';
 
 // 길찾기 상태와 계산 전부: 출발·도착이 바뀌면 ODsay로 경로 후보를 받고, 20초마다 실시간·시간표만 다시 계산한다.
@@ -29,6 +31,7 @@ export function usePlanner({ from, to, setFrom, setTo, meRef }: { from: Place | 
   const [pos, setPos] = useState<Record<string, Record<number, Pt & { name: string }>>>({}); // 따라가는 구간 버스 위치 (남은 정류장 수 → 정류장)
   const busAt = (r: Ranked) => (r.bus ? pos[r.bus.key]?.[r.bus.left] : undefined); // 탄 버스가 지금 있는 정류장
   const [pin, setPin] = useState(''); // "이 경로로 갈게요"로 고른 경로: 갱신 때 이 경로만 보여준다
+  const boardRef = useRef<{ ids: string[]; stop: string } | null>(null); // 탄 버스 칩을 눌러 시작한 검색: 그 버스를 타는 경로를 찾으면 따라가기로 고정한다
   const sinceRef = useRef(0); // 따라가기를 누른 시각(ms): 그때부터 정류장으로 걸어간다고 봄
   const frozenRef = useRef<Frozen | null>(null); // 탄 것으로 본 순간의 고른 경로와 탄 구간 수
   const routesRef = useRef<Ranked[]>([]), selRef = useRef(''), pinRef = useRef(''), heldRef = useRef(false), atRef = useRef<Date | null>(null);
@@ -73,6 +76,8 @@ export function usePlanner({ from, to, setFrom, setTo, meRef }: { from: Place | 
       if (!kept) setAt(null);
       setMsg(P ? '경로 계산 중...' : '');
     }
+    const boarded0 = refresh ? null : boardRef.current; // 이번 검색 한 번만 쓴다
+    if (!refresh) boardRef.current = null;
     if (!P) return; // "바꾸기": 옛 결과를 지우고 끝 (따라가는 경로가 없을 때)
     const { to: T } = P;
     // 탄 뒤(고정 상태)에는 새 경로를 지금 내 위치에서 찾는다. GPS가 없으면 처음 출발지 그대로 (기존 동작)
@@ -184,6 +189,9 @@ export function usePlanner({ from, to, setFrom, setTo, meRef }: { from: Place | 
       const st = picked?.rides[0]?.fromPt, me0 = meRef.current;
       const boarded = me0 && st ? distM(me0, st) <= BOARDED_M : !!picked && selRef.current === routeKey(picked);
       if (refresh && lost && boarded && !pinRef.current) { pinRef.current = routeKey(picked); setPin(pinRef.current); sinceRef.current ||= Date.now(); }
+      // 탄 버스 칩으로 시작했으면: 그 버스를 그 정류장(다음 정류장)에서 타는 경로 중 가장 빠른 것을 따라가기로 고정한다 (이미 탄 버스라 지나가면 탄 것으로 이어서 계산)
+      const mine = boarded0 && !pinRef.current ? ranked.find((x) => x.rides[0]?.stationId === boarded0.stop && x.rides[0].routeIds.some((id) => boarded0.ids.includes(id))) : undefined;
+      if (mine) { pinRef.current = routeKey(mine); setPin(pinRef.current); setSelKey(pinRef.current); sinceRef.current = Date.now(); }
       const fk = pinRef.current;
       if (fk) {
         // "이 경로로 갈게요"를 누른 경로를 맨 위에, 그 아래에 새로 찾은 경로들. 타려던 버스가 지나가면 탄 것으로 보고 고정한다.
@@ -289,5 +297,10 @@ export function usePlanner({ from, to, setFrom, setTo, meRef }: { from: Place | 
     if (pin === key) { pinRef.current = ''; heldRef.current = false; frozenRef.current = null; routesRef.current = []; setPin(''); setHeld(false); plan(true); }
     else ((frozenRef.current = null), (sinceRef.current = Date.now()), setHeld(false), setPin(key), setSelKey(key), setRoutes([r, ...routes.filter((x) => routeKey(x) !== key)]));
   };
-  return { failed, retry: () => plan(true), routes, at, msg, rtWhy, held, pin, selKey, setSelKey, sel, walkMin, walkPath, walkFirst, walkSel, busAt, toggleFollow };
+  // 탄 버스 칩: 그 버스의 다음 정류장을 출발지로 새로 검색한다 (이미 버스 안이라 그 정류장까지 걷지 않음)
+  const rideFrom = (b: OnBus) => {
+    boardRef.current = { ids: b.routeIds, stop: b.next.id };
+    setFrom({ name: `${b.next.name} (${b.no}번 다음 정류장)`, address: ONBUS_NOTE(b.no), lat: b.next.lat, lng: b.next.lng });
+  };
+  return { failed, retry: () => plan(true), routes, at, msg, rtWhy, held, pin, selKey, setSelKey, sel, walkMin, walkPath, walkFirst, walkSel, busAt, toggleFollow, rideFrom };
 }

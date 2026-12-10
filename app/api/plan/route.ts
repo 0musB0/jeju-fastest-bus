@@ -3,8 +3,9 @@ import { guardRequest } from '../../../lib/guard.ts';
 import { getPlanData, getWalker } from '../../../lib/data.ts';
 import { distM, findTrips, inJeju, legPath, type Trip } from '../../../lib/direct.ts';
 import { terminalEstimateMin } from '../../../lib/eta.ts';
+import { candidates, matchBuses } from '../../../lib/onbus.ts';
 import { arrivals, firstAt, kstDay, kstMinutes, offsetAt, rideFactor } from '../../../lib/timetable.ts';
-import { LOC_TTL_MS, PLAN_RATE_PER_MIN, WALK_DETOUR, WALK_M_PER_MIN, WALK_TREE_M } from '../../../lib/config.ts';
+import { LOC_TTL_MS, ONBUS_MAX_ROUTES, PLAN_RATE_PER_MIN, WALK_DETOUR, WALK_M_PER_MIN, WALK_TREE_M } from '../../../lib/config.ts';
 
 // 실시간: 노선별 버스 위치 → 우리 정류장까지 남은 정류장 수. 우리 데이터로 경로 후보(직행·환승 1번)도 여기서 찾는다.
 // 그 노선의 정류장 목록에 있는 정류장만 받고, 고정된 BusLocation 주소만 부르므로 아무 데나 부르는 프록시가 되지 않는다.
@@ -59,6 +60,25 @@ export async function GET(req: Request) {
     .filter(([r, s]) => ID.test(r ?? '') && !!routeById.get(r)?.stops.includes(s)).slice(0, MAX_PAIRS);
   // pin = 화면에서 따라가는 경로의 구간들: 실시간 칸에 가장 먼저 넣는다 (타고 가는 중에도 환승 버스를 실시간으로)
   const pairs = parse(p.get('q')), laterPairs = parse(p.get('later')), pinPairs = parse(p.get('pin'));
+  // 탄 버스 찾기: me=위도,경도 (+ acc 정확도 m, spd 속도 m/초, hdg 방향 °). 내 위치가 노선 선 위이고 움직이는 중일 때만, 후보 노선의 버스 위치를 받아 겹치는 버스를 돌려준다.
+  const me = point(p.get('me'));
+  if (p.has('me')) {
+    if (!me) return Response.json({ onBus: [] });
+    const num = (k: string) => (p.get(k) !== null && p.get(k) !== '' && Number.isFinite(Number(p.get(k))) ? Number(p.get(k)) : undefined);
+    // 큰길은 노선이 수십 개라, 시간표상 지금(30분 전~10분 뒤) 그 구간을 지나는 노선만 남기고 가까운 순 ONBUS_MAX_ROUTES개만 조회한다. 시간표가 없는 노선은 그대로 둔다.
+    const d0 = new Date(), n0 = kstMinutes(d0), day0 = kstDay(d0);
+    const cands = candidates({ ...me, acc: num('acc'), speed: num('spd'), hdg: num('hdg') }, index)
+      .flatMap((c) => { const e = tableOf(routeById.get(c.routeId)), a = e ? arrivals(e, c.seg, n0 - 30, 40, day0) : []; return e && !a.length ? [] : [{ c, score: a.length ? Math.min(...a.map((m) => Math.abs(m - 30))) : 15 }]; })
+      .sort((x, y) => x.score - y.score).slice(0, ONBUS_MAX_ROUTES).map((x) => x.c); // 시간표상 지금 가장 가까운 노선부터 (노선 선까지 거리만으로 자르면 큰길에서 내 버스가 잘린다)
+    const locs = new Map<string, Awaited<ReturnType<typeof busLocation>>>();
+    const t0 = Date.now();
+    for (let i = 0; i < cands.length; i += CONCURRENCY) {
+      const timeout = batchTimeout(RT_END_MS - (Date.now() - t0));
+      if (timeout === null) break;
+      await Promise.all(cands.slice(i, i + CONCURRENCY).map(async ({ routeId }) => { locs.set(routeId, fallbackLoc(await busLocation(routeId, timeout, t0 + RT_END_MS), lastOk.get(routeId), Date.now(), STALE_MS).loc); }));
+    }
+    return Response.json({ onBus: matchBuses(cands, locs, index, (id) => routeById.get(id)) });
+  }
   const from = point(p.get('from')), to = point(p.get('to'));
   const walker = from || to ? getWalker() : undefined; // 걷는 길 7.7MB: 출발·도착 좌표가 있는 요청에서만 읽는다 (지도 선만 받는 요청은 안 읽음)
   // 평일 퇴근길엔 시간표 소요보다 오래 걸린다 (실측 배율, lib/config.ts RUSH_RIDE). 실시간 대기의 정류장당 소요도 여기서 나와 같이 늘어난다

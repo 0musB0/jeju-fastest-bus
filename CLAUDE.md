@@ -23,7 +23,8 @@
 ```
 app/page.tsx          화면 조립(클라이언트, 약 75줄): 출발·도착 칸 + 지도 + 경로 카드 목록 + 안내 글 + 결과 아래 애드센스 1자리(NEXT_PUBLIC_ADSENSE_CLIENT·_SLOT 둘 다 있을 때만). 상태·계산은 아래 hook에 있음
 app/usePlanner.ts     길찾기 상태와 계산 전부: 장소 검색 → ODsay 직접 호출 → /api/plan → rankRoutes → 표시, 20초(REFRESH_MS)마다 lite 재계산(탭 복귀·bfcache·online 때 20초 넘게 묵었으면 즉시, 5분(RESEARCH_MS) 넘으면 새 검색, 갱신 실패는 failed로 화면에 알림), "이 경로로 갈게요" 따라가기·탄 뒤 고정·저장 복원(localStorage)
-app/useMyLocation.ts  GPS 위치·나침반 방향 (지도가 뜬 동안만)
+app/useMyLocation.ts  GPS 위치(속도·진행 방향 포함, 폰이 안 주면 위치 변화로 잼)·나침반 방향 (지도가 뜬 동안만)
+app/useOnBus.ts       "지금 타고 계신 버스" 후보: 움직이는 중이고 따라가는 중이 아닐 때 20초마다 /api/plan?me=…를 불러 칩 목록을 돌려줌. 칩을 누르면 usePlanner rideFrom(그 버스의 다음 정류장을 출발지로 검색, 그 버스를 타는 경로가 있으면 따라가기로 고정)
 app/PlacePicker.tsx   출발·도착 칸: 장소 검색, 현재 위치, 지도에서 고르기, 즐겨찾기(localStorage, 도착지만)
 app/RouteCard.tsx     경로 카드 하나 = 시간 막대(Bar) + 세로 줄(고른 카드만 전부) + 따라가기 버튼 (그리기만)
 app/saved.ts          브라우저 저장소 읽기(loadTrip·loadPinned), 값 검증은 lib/storage.ts
@@ -40,7 +41,7 @@ app/sitemap.ts, robots.ts  검색엔진용
 lib/guides.ts         안내 글 목록(GUIDES), airportRides(공항 → 목적지 직행 노선·소요·첫차·막차)
 app/globals.css       디자인(모래·현무암·귤색)
 app/api/search        카카오 키워드 검색 프록시(제주 rect 고정, 좌표 검증). route.test.ts = 이 라우트 테스트
-app/api/plan          서버 핵심. lib/data.ts로 data/*.json을 처음 필요할 때 읽어 findTrips(우리 경로 후보) + 노선별 busopen BusLocation(실시간) + 시간표 도착 시각 + 지도 선(paths)을 돌려줌. route.test.ts = 이 라우트 테스트(busopen은 가짜 응답)
+app/api/plan          서버 핵심. `me=위도,경도&acc&spd&hdg`이면 탄 버스 찾기만 하고 바로 돌려줌(후보 노선은 시간표상 지금 운행 중인 것 ONBUS_MAX_ROUTES개의 실시간만 조회). lib/data.ts로 data/*.json을 처음 필요할 때 읽어 findTrips(우리 경로 후보) + 노선별 busopen BusLocation(실시간) + 시간표 도착 시각 + 지도 선(paths)을 돌려줌. route.test.ts = 이 라우트 테스트(busopen은 가짜 응답)
 lib/config.ts         조절값 상수 전부
 lib/data.ts           /api/plan용 data/*.json 지연 로딩(getPlanData: 정류장·노선·시간표·모양 약 3.8MB, getWalker: 걷는 길 7.7MB). 막힌 요청·지도 선만 받는 요청은 안 읽음
 lib/guard.ts          API 보호: Origin 검증·쿼리 길이 상한(414)·IP별 분당 상한(429, 인스턴스 메모리). /api/plan·/api/search 맨 앞에서 호출
@@ -49,6 +50,7 @@ lib/walk.ts           걷는 길 그래프(data/walk.json, OpenStreetMap) 다익
 next.config.ts        보안 헤더(CSP Report-Only 포함), /api/plan 배포에 data/*.json 포함
 lib/direct.ts         정류장·노선 인덱스, 거리·걷기, findTrips(직행·환승 2번), legPath
 lib/eta.ts            arrivalMin: 후보 1개의 도착 시각(순수 함수), kstClock 표시
+lib/onbus.ts          탄 버스 찾기 순수 함수: candidates(내 위치가 선 위에 있는 노선, 방향·정확도·속도 거름), matchBuses(그 구간 ±1정류장에 실시간 버스가 있는 노선, 같은 번호는 한 칩), drift(속도·방향 직접 계산)
 lib/follow.ts         따라가기 순수 함수: walking(누른 뒤 걸은 만큼), passed(버스 지나감 판정), riding(탄 버스 안·환승 정류장에서 남은 경로 다시 계산), shift, searchOrigin(검색 출발지: 탑승 뒤 내 위치, "현재 위치" 출발은 갱신 때마다 GPS 다시 읽기), pace(버스 속도 배율)
 lib/realtime.ts       BusLocation XML 파싱(깨진 항목 버림), coalesced(같은 노선 요청 합치기), 남은 정류장 수, applyRealtime(대기 반영), tripsToRoutes(우리 경로 → 화면용 Route)
 lib/rank.ts           rankRoutes: 후보(ODsay+우리 경로) → 실시간 반영·도착 순 정렬·끝난 경로·돌아가는 경로 거르기 (순수 함수)
