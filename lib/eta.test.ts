@@ -138,3 +138,26 @@ test('종점 추정: 3분 여유 없이 닿는 추정 버스는 못 타서 배�
   const r = arrivalMin({ legs: [{ walkBeforeMin: 8, estMin: 7.5, intervalMin: 20, rideMin: 10 }], walkAfterMin: 0 })!;
   assert.deepEqual({ at: r.boards[0].at, how: r.boards[0].how }, { at: 18, how: 'interval' });
 });
+
+// 2026-12-10 793 막차: 293(8분 더 탐) → 무수천 환승 793. 793은 실시간상 오는 버스 없음(이미 지나감), 시간표엔 지나가는 차만 남음, 배차 간격 76분
+test('환승 버스를 놓쳤고 시간표상 오늘 더 없으면(ttKnown) 배차 간격 절반(38분)으로 어림하지 않고 null', () => {
+  const c = { legs: [
+    { walkBeforeMin: -1, nextBusesMin: [0], rideMin: 8 },
+    { walkBeforeMin: 0, nextBusesMin: [], timetableMin: [2, 4.7], intervalMin: 76.5, ttKnown: true, rideMin: 11 },
+  ], walkAfterMin: 8 };
+  assert.equal(arrivalMin(c), null);
+  // 시간표가 없는 노선은 예전처럼 배차 간격 절반
+  const { ttKnown, timetableMin, ...noTt } = c.legs[1];
+  assert.deepEqual(arrivalMin({ ...c, legs: [c.legs[0], noTt] })!.boards[1].how, 'interval');
+});
+
+test('환승 버스가 오늘 마지막이면 board.last, 뒤에 다른 차가 있으면 next (같은 운행을 2~3분 어긋나게 적은 가지 노선 시각은 같은 버스)', () => {
+  const mk = (rest: number[]) => arrivalMin({ legs: [
+    { walkBeforeMin: 0, nextBusesMin: [3], rideMin: 25 },
+    { walkBeforeMin: 0, nextBusesMin: [33], timetableMin: [33, 35, ...rest], ttKnown: true, rideMin: 11 },
+  ], walkAfterMin: 8 })!.boards[1];
+  assert.equal(mk([]).last, true); // 793-1 12:54와 793-3 12:57은 같은 차
+  assert.equal(mk([]).next, undefined);
+  assert.equal(mk([120]).next, 120);
+  assert.equal(mk([120]).last, undefined);
+});

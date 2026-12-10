@@ -46,3 +46,25 @@ test('같은 버스를 더 멀리서 타는 후보는 가까운 쪽이 더 빠�
   const { shown } = rankRoutes([near, far], [], { ...live('111111111:S1', [5]), ...live('111111111:S9', [5]) }, {}, {}, 600);
   assert.deepEqual(shown.map((r) => r.rides[0].stationId), ['S1']);
 });
+
+test('환승 버스가 오늘 마지막인데 여유가 짧으면 순위에서 뒤로 (표시 도착 시각은 그대로)', () => {
+  // 환승 경로 A: 2분 뒤 탑승 20분 → 22분에 환승 정류장, 환승 버스 26분 뒤(여유 4분)이고 뒤에 차 없음(같은 운행의 27분 표기뿐) → 도착 38분
+  // 직행 B: 도착 40분이지만 놓칠 위험 없음
+  const a: Route = {
+    candidate: { legs: [{ walkBeforeMin: 1, rideMin: 20 }, { walkBeforeMin: 0, rideMin: 10 }], walkAfterMin: 2 },
+    rides: [
+      { busNos: ['111'], routeIds: ['111111111'], stationId: 'S1', from: 'S1', to: 'M', stops: 5, endStationId: 'm' },
+      { busNos: ['333'], routeIds: ['333333333'], stationId: 'M2', from: 'M', to: 'X', stops: 5, endStationId: 'x' },
+    ], fare: 1150, odsayMin: 40,
+  };
+  const b = route('222222222', 'S2', 1, 36);
+  const results = { '111111111:S1': [1], '333333333:M2': [4], '222222222:S2': [1] };
+  const sched = { rtMin: { '111111111:S1': [2], '333333333:M2': [26], '222222222:S2': [2] }, scheduled: { '333333333:M2': [26, 27] } };
+  const { shown } = rankRoutes([a, b], [], results, {}, sched, 600);
+  assert.deepEqual(shown.map((r) => r.rides[0].routeIds[0]), ['222222222', '111111111']);
+  assert.equal(Math.round(shown[1].eta!.min), 38);
+  assert.equal(shown[1].eta!.boards[1].last, true);
+  // 뒤에 다른 차(40분 뒤)가 있으면 위험하지 않아 도착이 빠른 A가 먼저
+  const sched2 = { ...sched, scheduled: { '333333333:M2': [26, 27, 40] } };
+  assert.deepEqual(rankRoutes([a, b], [], results, {}, sched2, 600).shown.map((r) => r.rides[0].routeIds[0]), ['111111111', '222222222']);
+});

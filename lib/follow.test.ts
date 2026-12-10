@@ -130,3 +130,12 @@ test('onBus: 느린 버스(pace>1)는 남은 분이 늘어남', () => {
   assert.equal(base.min, 8);
   assert.equal(slow.min, 10);
 });
+
+test('환승 버스(시간표 있음)가 오늘 막차를 지나갔으면 옛 계산을 당겨 쓰지 않고 eta 없이 "오늘 더 없음" (793 막차, 2026-12-10)', () => {
+  const r = route();
+  // 15분에 내리는데 212는 실시간상 오는 버스 없음, 시간표엔 지나가는 차(2·4분 뒤)만, 첫차는 내일
+  const out = riding({ r, t: T0, k: 1 }, T0 + 8 * min, { '405321202:406000002': [] }, { '405321202': 76.5 }, { scheduled: { '405321202:406000002': [2, 4] }, firstBus: { '405321202:406000002': 447 } });
+  assert.equal(out.eta, null);
+  assert.equal(out.rode, 1);
+  assert.deepEqual({ k: out.candidate.legs[1].ttKnown, f: out.candidate.legs[1].firstMin }, { k: true, f: 447 });
+});

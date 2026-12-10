@@ -5,6 +5,9 @@ export const WALK_NET_MAX_M = 1600; // 출발·도착 걷기를 길 따라 잴 �
 export const WALK_M_PER_MIN = 80; // 성인 보통 걸음(4.8km/h). 하귀→남주동 실측 6분(계산 7.7분, 70일 때) 반영, 2026-11-01
 export const BOARD_MARGIN_MIN = 1; // 버스보다 이만큼 먼저 정류장에 닿아야 탈 수 있다
 export const TRANSFER_MARGIN_MIN = 3; // 환승은 앞 버스 도착·뒤 버스 시간표가 둘 다 어림값이라 여유를 더 둔다
+export const SAME_TRIP_MIN = 5; // 같은 번호의 가지 노선(793-1·793-3)은 같은 운행을 2~3분 어긋나게 따로 적는다. 이 안의 시각은 같은 버스로 봄
+export const RISKY_MARGIN_MIN = 10; // 환승 여유가 이보다 짧은데 그 버스가 오늘 마지막이면 놓칠 위험이 크다고 보고 순위에서 뒤로 민다
+export const RISKY_PENALTY_MIN = 15; // 위 경우 순위용으로만 더하는 분 (화면 도착 시각은 그대로). 어림값: 놓치면 대안이 없는 경로를 같은 시각의 안전한 경로보다 뒤에 두려는 정도
 export const MIN_PER_STOP = 1.5; // 시간표가 없을 때 정류장당 평균 소요(분). 실측 1.53분(2026-11-01 일요일 오전 3시간, 360·365·315·281번 2,138건)
 export const SLOW_M = 150; // 시간표 기준점 사이가 분당 이 거리(m)보다 느리면 이름을 잘못 맞춘 것으로 봄 (버스 평균 분당 300~400m)
 
