@@ -7,7 +7,7 @@ import { rideKeys, stopKeys, onOurRoutes, withOurWalks, type Headways, type Plan
 import { rankRoutes } from '@/lib/rank';
 import { clock12, routeKey } from '@/lib/format';
 import { distM, type Trip } from '@/lib/direct';
-import { BOARDED_M, REFRESH_MS } from '@/lib/config';
+import { BOARDED_M, REFRESH_MS, RESEARCH_MS } from '@/lib/config';
 import { loadPinned, loadTrip, PINNED, SAVED } from './saved';
 import type { Place } from '@/lib/storage';
 
@@ -22,6 +22,7 @@ export function usePlanner({ from, to, setFrom, setTo, meRef }: { from: Place | 
   const [msg, setMsg] = useState('');
   const [rtWhy, setRtWhy] = useState(''); // 실시간을 못 받은 이유 문구 (빈 문자열이면 정상)
   const [selKey, setSelKey] = useState(''); // 고른 경로: 20초 갱신으로 순서가 바뀌어도 같은 경로를 따라간다
+  const [failed, setFailed] = useState(false); // 자동 갱신이 실패한 채로 옛 결과가 떠 있는 상태 (조용히 옛 시각에 멈춰 보이던 문제)
   const [held, setHeld] = useState(false); // 고른 경로가 갱신 결과에서 빠져 화면을 고정한 상태
   const [walkMin, setWalkMin] = useState<number | null>(null); // 버스 없이 걸어가는 시간(3km 안)
   const [walkPath, setWalkPath] = useState<Pt[] | undefined>(undefined);
@@ -112,7 +113,7 @@ export function usePlanner({ from, to, setFrom, setTo, meRef }: { from: Place | 
           wf: refresh ? '' : [...new Set(odsay.map((o) => o.rides[0]?.stationId).filter(Boolean))].slice(0, 20).join(','),
           wt: refresh ? '' : [...new Set(odsay.map((o) => o.rides.at(-1)?.endStationId).filter(Boolean))].slice(0, 20).join(','), from: `${F.lat},${F.lng}`, to: `${T.lat},${T.lng}`,
           paths: refresh ? '' : [...new Set(odsay.slice(0, 6).flatMap((o) => o.rides.map(pathKey)))].join(','), ...(refresh ? { lite: '1' } : {}) });
-        const r = await fetch(`/api/plan?${q}`).then((r) => r.json());
+        const r = await fetch(`/api/plan?${q}`, { signal: AbortSignal.timeout(12000), cache: 'no-store' }).then((r) => r.json());
         if (r.error) throw Object.assign(new Error(r.error), { serverMsg: String(r.error) }); // 403·414·429 등 서버가 막은 응답: 이유를 화면에 보여준다
         results = r.results ?? {};
         staleSec = r.stale ?? {};
@@ -144,7 +145,7 @@ export function usePlanner({ from, to, setFrom, setTo, meRef }: { from: Place | 
         // ODsay 경로의 지도 선을 노선 모양(도로)으로 바꾼다
         for (const o of odsay) for (const x of o.rides) if (r.paths?.[pathKey(x)]?.length > 1) x.path = r.paths[pathKey(x)];
       } catch (e) {
-        if (refresh) return; // 갱신 중 한 번 끊기면 이전 결과를 그대로 둔다
+        if (refresh) return setFailed(true); // 갱신 중 끊기면 이전 결과는 두되 화면에 알린다
         setWalkMin(null);
         setRtWhy((e as { serverMsg?: string })?.serverMsg ?? '실시간 서버에 연결하지 못해 시간표로 계산했어요.');
         /* 첫 검색: ODsay 경로만, 대기는 추정 불가로 표시 */
@@ -217,7 +218,7 @@ export function usePlanner({ from, to, setFrom, setTo, meRef }: { from: Place | 
           setHeld(true);
         }
         setRoutes([...(top ? [top] : []), ...next.filter((r) => routeKey(r) !== fk)]);
-        setAt(new Date());
+        setAt(new Date()); setFailed(false);
         setMsg('');
         live.current = true;
         return;
@@ -225,11 +226,12 @@ export function usePlanner({ from, to, setFrom, setTo, meRef }: { from: Place | 
       setHeld(false);
       setRoutes(next);
       if (!refresh) setSelKey('');
-      setAt(new Date());
+      setAt(new Date()); setFailed(false);
       setMsg('');
       live.current = true;
     } catch {
-      if (!refresh && !stale()) setMsg('경로를 계산하지 못했어요. 잠시 뒤 다시 시도해 주세요.');
+      if (refresh) setFailed(true);
+      else if (!stale()) setMsg('경로를 계산하지 못했어요. 잠시 뒤 다시 시도해 주세요.');
     }
   }
 
@@ -262,10 +264,20 @@ export function usePlanner({ from, to, setFrom, setTo, meRef }: { from: Place | 
       else if (restored.current && !pinBoot.current) localStorage.removeItem(PINNED);
     } catch {}
   }, [pin, held, at]); // eslint-disable-line react-hooks/exhaustive-deps
-  // 자동 갱신: 화면을 보고 있을 때만 REFRESH_MS(20초)마다 (사용자 요청 2026-11-03). 서버는 같은 노선 위치를 15초 동안 합쳐 쓰므로(LOC_TTL_MS) 이보다 자주 불러도 새 값이 없다. 돌아왔다고 바로 다시 계산하지는 않는다.
+  // 자동 갱신: 화면을 보고 있을 때만 REFRESH_MS(20초)마다. 서버는 같은 노선 위치를 15초 동안 합쳐 쓴다(LOC_TTL_MS).
+  // 백그라운드 탭은 타이머가 멈추거나 느려지고 bfcache로 되살아난 화면은 옛 시각 그대로이므로, 돌아오는 순간(visibilitychange·pageshow·online) 결과가 20초 넘게 묵었으면 바로 다시 계산한다.
   useEffect(() => {
-    const id = setInterval(() => { if (document.visibilityState === 'visible') plan(true); }, REFRESH_MS);
-    return () => clearInterval(id);
+    const go = () => { if (document.visibilityState === 'visible') plan(true); };
+    const back = () => {
+      const age = atRef.current ? Date.now() - atRef.current.getTime() : 0;
+      if (document.visibilityState !== 'visible' || age <= REFRESH_MS) return;
+      plan(age > RESEARCH_MS && !pinRef.current); // 5분 넘게 묵은 결과는 새로 검색 (ODsay도 다시 받음). 따라가는 중이면 갱신만
+    };
+    const id = setInterval(go, REFRESH_MS);
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('pageshow', back);
+    window.addEventListener('online', back);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', back); window.removeEventListener('pageshow', back); window.removeEventListener('online', back); };
   }, [from, to]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sel = Math.max(0, routes.findIndex((r) => routeKey(r) === selKey));
@@ -277,5 +289,5 @@ export function usePlanner({ from, to, setFrom, setTo, meRef }: { from: Place | 
     if (pin === key) { pinRef.current = ''; heldRef.current = false; frozenRef.current = null; routesRef.current = []; setPin(''); setHeld(false); plan(true); }
     else ((frozenRef.current = null), (sinceRef.current = Date.now()), setHeld(false), setPin(key), setSelKey(key), setRoutes([r, ...routes.filter((x) => routeKey(x) !== key)]));
   };
-  return { routes, at, msg, rtWhy, held, pin, selKey, setSelKey, sel, walkMin, walkPath, walkFirst, walkSel, busAt, toggleFollow };
+  return { failed, retry: () => plan(true), routes, at, msg, rtWhy, held, pin, selKey, setSelKey, sel, walkMin, walkPath, walkFirst, walkSel, busAt, toggleFollow };
 }
