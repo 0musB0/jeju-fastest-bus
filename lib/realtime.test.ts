@@ -185,3 +185,12 @@ test('같은 구간에서 실시간을 못 받은 가지 노선은 그 노선 �
   // 실시간을 하나도 못 받았으면 untracked가 아니라 기존 시간표 전체
   assert.equal(applyRealtime(route, {}, {}, { scheduled: { [k2]: [12] } }).candidate.legs[0].untrackedMin, undefined);
 });
+
+test('applyRealtime: 모든 가지 노선에 시간표(오늘 남은 차나 첫차 시각)가 있으면 ttKnown, 하나라도 없으면 아님', () => {
+  const ride = (ids: string[]) => ({ busNos: ['793'], routeIds: ids, stationId: 'S', from: 'S', to: 'E', stops: 8 });
+  const mk = (ids: string[]): import('./odsay.ts').Route => ({ candidate: { legs: [{ walkBeforeMin: 0, rideMin: 11 }], walkAfterMin: 0 }, rides: [ride(ids)], fare: 0, odsayMin: 0 });
+  const sched = { scheduled: { 'A:S': [3] }, firstBus: { 'B:S': 447 } };
+  const both = applyRealtime(mk(['A', 'B']), { 'A:S': [] }, {}, sched).candidate.legs[0];
+  assert.deepEqual({ k: both.ttKnown, f: both.firstMin }, { k: true, f: 447 });
+  assert.equal(applyRealtime(mk(['A', 'C']), { 'A:S': [] }, {}, sched).candidate.legs[0].ttKnown, undefined);
+});

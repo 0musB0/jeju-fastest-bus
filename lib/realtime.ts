@@ -85,6 +85,13 @@ export function applyRealtime(route: Route, results: PlanResults, headways: Head
     const times = keys(ride).flatMap((k) => sched.scheduled?.[k] ?? []).sort((a, b) => a - b);
     const src: [number, string][] = ride.routeIds.flatMap((id) => [...(sched.scheduled?.[`${id}:${ride.stationId}`] ?? []), ...(sched.pending?.[`${id}:${ride.stationId}`] ?? [])].map((m): [number, string] => [m, id]));
     const next = { ...leg, ...(freq ? { intervalMin: 1 / freq } : {}), ...(times.length ? { timetableMin: times } : {}) };
+    // 모든 가지 노선에 시간표가 있으면(오늘 남은 버스가 있거나, 없어서 첫차 시각이 온 경우) 탈 버스가 없을 때 "오늘 더 없음"으로 본다 (arrivalMin)
+    const ttOf = (id: string) => `${id}:${ride.stationId}`;
+    if (ride.routeIds.length && ride.routeIds.every((id) => sched.scheduled?.[ttOf(id)] || sched.firstBus?.[ttOf(id)] !== undefined)) {
+      Object.assign(next, { ttKnown: true });
+      const firsts = ride.routeIds.flatMap((id) => sched.firstBus?.[ttOf(id)] ?? []);
+      if (firsts.length) Object.assign(next, { firstMin: Math.min(...firsts) });
+    }
     const est = ride.routeIds.map((id) => sched.estMin?.[`${id}:${ride.stationId}`]).filter((v): v is number => v !== undefined);
     if (est.length) Object.assign(next, { estMin: Math.min(...est) });
     // 단순화: 이 구간의 정류장당 평균 소요(탑승 시간 ÷ 정류장 수)를 버스가 오는 길에도 씀, 신호·정차 편차는 무시

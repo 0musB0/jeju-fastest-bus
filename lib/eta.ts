@@ -1,4 +1,4 @@
-import { BOARD_MARGIN_MIN, MIN_PER_STOP, TRANSFER_MARGIN_MIN } from './config.ts';
+import { BOARD_MARGIN_MIN, MIN_PER_STOP, SAME_TRIP_MIN, TRANSFER_MARGIN_MIN } from './config.ts';
 
 // 버스 한 번 타는 구간. 모든 분(min) 값은 "지금"으로부터가 아니라 구간 길이다. nextBusesMin만 "지금"부터의 분.
 export type BusLeg = {
@@ -9,6 +9,8 @@ export type BusLeg = {
   untrackedMin?: number[]; // 같은 구간의 가지 노선 중 실시간을 못 받은 노선의 시간표 (실시간을 받은 노선이 있을 때만)
   estMin?: number; // ①-2 종점 추정: 종점에서 아직 출발 전인 버스가 이 정류장에 닿는 시각 (terminalEstimateMin, 실시간 위치 기반이라 시간표보다 먼저 씀)
   intervalMin?: number; // ③ 배차 간격 (시간표가 없을 때)
+  ttKnown?: boolean; // 이 구간의 모든 가지 노선에 시간표가 있다 → 탈 수 있는 버스가 없으면 오늘 더 없는 것 (배차 간격으로 어림하지 않음, 2026-12-10)
+  firstMin?: number; // 오늘 더 없을 때 다음 첫차 시각(자정부터 분)
   rideMin: number;
   src?: [number, string][]; // 위 분 값마다 어느 노선(routeId)의 버스인지: 화면에 실제로 탈 버스 번호 하나만 보여줌
 };
@@ -21,7 +23,8 @@ export const terminalEstimateMin = (stopsToTerminal: number, stopsFromTerminal: 
 
 // 목적지 도착까지 지금부터 몇 분인지. 대기를 추정할 수 없으면 null (순위 맨 뒤).
 // boards: 구간마다 버스에 타는 시각(지금부터 분), 정류장에 닿는 시각, 그 값을 어떻게 얻었는지 (화면에 환승 버스 도착을 보여줌)
-export type Board = { at: number; atStop: number; how: 'realtime' | 'timetable' | 'interval' | 'estimate' };
+// next = 환승 구간에서 이 버스를 놓치면 다음 버스(지금부터 분). last = 시간표상 오늘 마지막 버스(놓치면 내일)
+export type Board = { at: number; atStop: number; how: 'realtime' | 'timetable' | 'interval' | 'estimate'; next?: number; last?: true };
 export function arrivalMin(c: Candidate): { min: number; source: WaitSource; boards: Board[] } | null {
   let t = 0;
   const boards: Board[] = [];
@@ -41,7 +44,8 @@ export function arrivalMin(c: Candidate): { min: number; source: WaitSource; boa
     const pend = live ? leg.pendingMin?.find(canBoard) : undefined;
     // 환승 구간(i>0)은 시간표 pending이 더 빨라도 실시간 버스가 있으면 실시간 (342→182→301 182가 '19분 뒤 시간표'로 나옴, 2026-11-17)
     // 실시간 버스를 다 못 타면 그 뒤 시간표 버스 (시간표의 출발 순번 어림이 틀려 pending에서 빠진 버스 대비)
-    const after = leg.timetableMin?.find((b) => canBoard(b) && (!live || (buses.length > 0 && b > buses[buses.length - 1])));
+    const afterLive = (b: number) => !live || (buses.length > 0 && b > buses[buses.length - 1]);
+    const after = leg.timetableMin?.find((b) => canBoard(b) && afterLive(b));
     // 실시간을 못 받은 가지 노선은 그 노선 시간표대로 (조회 칸 밖이라 버스가 안 보였을 뿐 오는 버스를 버리지 않게)
     const loose = live ? leg.untrackedMin?.find(canBoard) : undefined;
     const scheduled = after === undefined ? loose : loose === undefined ? after : Math.min(after, loose);
@@ -60,14 +64,23 @@ export function arrivalMin(c: Candidate): { min: number; source: WaitSource; boa
     } else if (scheduled !== undefined) {
       board = scheduled;
       if (i === 0) source = 'timetable';
-    } else if (leg.intervalMin) {
+    } else if (leg.intervalMin && !leg.ttKnown) {
       // 단순화: 시간표가 없는 노선은 배차 간격의 절반을 대기로 씀
+      // 시간표가 있는데 탈 버스가 없으면 오늘 운행이 끝난 것이다. 예전에는 여기서도 배차 간격 절반(47분)을 대기로 써서
+      // 마지막 793을 놓친 사람에게 "약 47분 뒤 배차 어림"이라고 했다 (2026-12-10)
       board = atStop + leg.intervalMin / 2;
       how = 'interval';
       if (i === 0) source = 'timetable';
     } else return null;
     if (i > 0 && source === 'realtime') source = 'timetable';
-    boards.push({ at: board, atStop, how });
+    // 환승: 이 버스를 놓치면 다음 버스. 가지 노선이 같은 운행을 따로 적은 시각(SAME_TRIP_MIN 안)은 같은 버스라 건너뛴다
+    let tail: Pick<Board, 'next' | 'last'> = {};
+    if (i > 0 && how !== 'interval') {
+      const pool = [...buses, ...(live ? leg.pendingMin ?? [] : []), ...(leg.timetableMin ?? []).filter(afterLive), ...(live ? leg.untrackedMin ?? [] : [])];
+      const next = pool.filter((b) => b > board + SAME_TRIP_MIN).sort((a, b) => a - b)[0];
+      tail = next !== undefined ? { next } : leg.ttKnown ? { last: true } : {};
+    }
+    boards.push({ at: board, atStop, how, ...tail });
     t = board + leg.rideMin;
   }
   return { min: t + c.walkAfterMin, source, boards };

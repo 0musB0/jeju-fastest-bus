@@ -70,20 +70,23 @@ export function riding(f: Frozen, nowMs: number, results: PlanResults, headways:
   const live = onBus(f.r.rides[k - 1], L[k - 1].src?.find(([m]) => Math.abs(m - B[k - 1].at) < 1e-6)?.[1], L[k - 1].rideMin, planned, results, pace);
   const off = live?.min ?? planned, bus = live ? { bus: { key: live.key, left: live.left } } : {};
   const tail = re.candidate.legs.slice(k), zero: Board = { at: 0, atStop: 0, how: 'realtime' };
+  // 갈아탈 버스 시간표가 있는데 탈 수 있는 버스가 없다 = 오늘 막차를 놓쳤다. 옛 계산을 당겨 쓰면 이미 지나간 버스를 곧 온다고 보여주므로 eta 없이 그 사실을 보여준다 (2026-12-10, 793 막차)
+  // 시간표도 실시간도 못 받아서 모르는 것(ttKnown 없음)은 예전처럼 고정한 시각을 쓴다
+  const stranded = tail.some((l) => l.ttKnown);
   if (off <= 0) {
     // 이미 내렸으면 다음 정류장(또는 목적지)으로 그만큼 걸어갔다고 보고, 다음 버스는 첫 버스처럼(1분 여유) 계산한다.
     // 환승 3분 여유를 그대로 두면 정류장에 서 있는데 곧 오는 버스를 못 탄다고 계산했다.
     const walked = tail.map((l, j) => (j ? l : { ...l, walkBeforeMin: Math.max(0, l.walkBeforeMin + off) }));
     const walkAfterMin = tail.length ? re.candidate.walkAfterMin : Math.max(0, re.candidate.walkAfterMin + off);
     const eta = arrivalMin({ legs: walked, walkAfterMin });
-    if (!eta) return fixed;
     const doneAll = [...done, { walkBeforeMin: 0, rideMin: 0, nextBusesMin: [0], ...src(k - 1) }];
+    if (!eta) return stranded ? { ...re, rode: k, candidate: { legs: [...doneAll, ...walked], walkAfterMin }, eta: null } : fixed;
     return { ...re, rode: k, candidate: { legs: [...doneAll, ...walked], walkAfterMin }, eta: { ...eta, boards: [...doneAll.map(() => zero), ...eta.boards] } };
   }
   // walkBeforeMin을 -여유로 둬서 "지금(0분) 타는 버스"가 되게 함
   const on = { walkBeforeMin: -BOARD_MARGIN_MIN, nextBusesMin: [0], rideMin: off, ...src(k - 1) };
   const eta = arrivalMin({ legs: [on, ...tail], walkAfterMin: re.candidate.walkAfterMin });
-  if (!eta) return fixed;
+  if (!eta) return stranded ? { ...re, rode: k, ...bus, candidate: { ...re.candidate, legs: [...done, on, ...tail] }, eta: null } : fixed;
   return { ...re, rode: k, ...bus, candidate: { ...re.candidate, legs: [...done, on, ...tail] }, eta: { ...eta, boards: [...done.map(() => zero), ...eta.boards] } };
 }
 
