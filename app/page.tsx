@@ -7,6 +7,7 @@ import RouteCard from './RouteCard';
 import RouteMap from './RouteMap';
 import { useMyLocation } from './useMyLocation';
 import { usePlanner } from './usePlanner';
+import { useOnBus } from './useOnBus';
 import type { Place } from '@/lib/storage';
 
 // 구글 애드센스 광고 1자리(결과 아래). 게시자 ID와 광고 단위 ID가 둘 다 있을 때만 나온다.
@@ -20,7 +21,8 @@ export default function Home() {
   const [from, setFrom] = useState<Place | null>(null);
   const [to, setTo] = useState<Place | null>(null);
   const { me, meRef, heading } = useMyLocation(!!(from && to)); // 경로 지도가 떠 있는 동안만 GPS
-  const { failed, retry, routes, at, msg, rtWhy, held, pin, setSelKey, sel, walkMin, walkPath, walkFirst, walkSel, busAt, toggleFollow } = usePlanner({ from, to, setFrom, setTo, meRef });
+  const { failed, retry, routes, at, msg, rtWhy, held, pin, setSelKey, sel, walkMin, walkPath, walkFirst, walkSel, busAt, toggleFollow, rideFrom } = usePlanner({ from, to, setFrom, setTo, meRef });
+  const onBus = useOnBus(!!(from && to) && !pin && !held, !!me, meRef); // 따라가는 중이 아닐 때만 "지금 타고 계신 버스" 칩
   const rtDown = !!rtWhy; // 실시간 서버가 응답하지 않아 시간표로만 계산했는지
   const [opened, setOpened] = useState<string[]>([]); // 버스 번호를 다 펼친 경로 구간
   return (
@@ -59,6 +61,15 @@ export default function Home() {
       )}
       {from && to && walkSel && <RouteMap from={from} to={to} rides={[]} walkPath={walkPath} me={me} heading={heading} />}
       {from && to && !walkSel && routes[sel] && <RouteMap from={from} to={to} rides={routes[sel].rides} bus={busAt(routes[sel])} me={me} heading={heading} />}
+      {onBus.length > 0 && (
+        <div className="onbus" role="group" aria-label="지금 타고 있는 버스">
+          <div className="muted">지금 버스에 타고 계세요? 타고 있는 버스를 누르면 그 버스의 다음 정류장에서 출발하는 경로를 찾아요.</div>
+          <div className="chips">
+            {onBus.map((b) => <button key={`${b.no}|${b.next.id}`} type="button" className="follow" onClick={() => rideFrom(b)}>{b.no}번 · {b.to} 방면</button>)}
+          </div>
+        </div>
+      )}
+      {from?.address?.endsWith('탄 버스의 다음 정류장') && <p className="muted">{from.address}에서 출발하는 경로예요. 그 버스로 가는 경로가 있으면 따라가는 경로로 먼저 보여드려요.</p>}
       {routes.map((r, i) => {
         const key = routeKey(r);
         return <RouteCard key={key} r={r} i={i} at={at!} best={i === 0 && !!r.eta && !walkFirst} selected={i === sel && !walkSel} held={held} pinned={pin === key} opened={opened}
