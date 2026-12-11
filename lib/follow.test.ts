@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { passed, riding, shift, walking, type Followed } from './follow.ts';
+import { backRefresh, passed, riding, shift, walking, type Followed } from './follow.ts';
+import { REFRESH_MS, RESEARCH_MS } from './config.ts';
 import { arrivalMin } from './eta.ts';
 
 // 온평리 201(5분 뒤, 10분 탐) → 고성환승 212(걸어서 2분, 20분 탐) → 걸어서 3분
@@ -138,4 +139,12 @@ test('환승 버스(시간표 있음)가 오늘 막차를 지나갔으면 옛 �
   assert.equal(out.eta, null);
   assert.equal(out.rode, 1);
   assert.deepEqual({ k: out.candidate.legs[1].ttKnown, f: out.candidate.legs[1].firstMin }, { k: true, f: 447 });
+});
+
+test('backRefresh: 20초 이내는 건너뛰고, 20초~5분·따라가는 중은 lite 갱신(true), 5분 초과·미고정은 새 검색(false)', () => {
+  assert.equal(backRefresh(REFRESH_MS, false), null);
+  assert.equal(backRefresh(REFRESH_MS + 1, false), true);
+  assert.equal(backRefresh(RESEARCH_MS, false), true);
+  assert.equal(backRefresh(RESEARCH_MS + 1, false), false);
+  assert.equal(backRefresh(RESEARCH_MS + 1, true), true);
 });

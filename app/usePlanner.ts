@@ -1,14 +1,14 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { kstMinutes } from '@/lib/timetable';
-import { pace, passed, riding, searchOrigin, shift, walking, type Followed, type Frozen } from '@/lib/follow';
+import { backRefresh, pace, passed, riding, searchOrigin, shift, walking, type Followed, type Frozen } from '@/lib/follow';
 import { parseOdsay, type Pt, type Route } from '@/lib/odsay';
 import type { OnBus } from '@/lib/onbus';
 import { rideKeys, stopKeys, onOurRoutes, withOurWalks, type Headways, type PlanResults, type Schedules } from '@/lib/realtime';
 import { rankRoutes } from '@/lib/rank';
 import { clock12, routeKey } from '@/lib/format';
 import { distM, type Trip } from '@/lib/direct';
-import { BOARDED_M, REFRESH_MS, RESEARCH_MS } from '@/lib/config';
+import { BOARDED_M, REFRESH_MS } from '@/lib/config';
 import { loadPinned, loadTrip, PINNED, SAVED } from './saved';
 import type { Place } from '@/lib/storage';
 
@@ -277,9 +277,10 @@ export function usePlanner({ from, to, setFrom, setTo, meRef }: { from: Place | 
   useEffect(() => {
     const go = () => { if (document.visibilityState === 'visible') plan(true); };
     const back = () => {
+      if (document.visibilityState !== 'visible') return;
       const age = atRef.current ? Date.now() - atRef.current.getTime() : 0;
-      if (document.visibilityState !== 'visible' || age <= REFRESH_MS) return;
-      plan(age > RESEARCH_MS && !pinRef.current); // 5분 넘게 묵은 결과는 새로 검색 (ODsay도 다시 받음). 따라가는 중이면 갱신만
+      const refresh = backRefresh(age, !!pinRef.current);
+      if (refresh !== null) plan(refresh); // 5분 넘게 묵은 결과는 새로 검색 (ODsay도 다시 받음). 따라가는 중이면 갱신만
     };
     const id = setInterval(go, REFRESH_MS);
     document.addEventListener('visibilitychange', back);

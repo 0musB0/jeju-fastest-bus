@@ -1,4 +1,4 @@
-import { BOARD_MARGIN_MIN, HERE_ACC_M, HERE_STILL_M } from './config.ts';
+import { BOARD_MARGIN_MIN, HERE_ACC_M, HERE_STILL_M, REFRESH_MS, RESEARCH_MS } from './config.ts';
 import { distM } from './direct.ts';
 import { arrivalMin, type Board } from './eta.ts';
 import type { Pt, Route } from './odsay.ts';
@@ -107,4 +107,10 @@ export function pace(prev: { key: string; left: number; t: number } | undefined,
   const el = prev && prev.key === now.key ? (now.t - prev.t) / 60000 : 0, moved = prev ? prev.left - now.left : 0;
   if (el < 3 || moved < 1 || perStopMin <= 0) return 1;
   return Math.min(1.5, Math.max(0.8, el / moved / perStopMin));
+}
+
+// 탭 복귀 시 갱신 방식: 20초 이내면 건너뛰고(null), 5분 이하 또는 따라가는 중이면 lite 갱신(true), 5분 넘게 묵고 따라가는 중이 아니면 새 검색(false).
+export function backRefresh(ageMs: number, pinned: boolean): boolean | null {
+  if (ageMs <= REFRESH_MS) return null;
+  return ageMs <= RESEARCH_MS || pinned;
 }
