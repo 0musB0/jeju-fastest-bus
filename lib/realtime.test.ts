@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBusLocation, minsAway, stopsAway, fallbackLoc, batchTimeout, coalesced } from './realtime.ts';
+import { moved, paceFrom, viaFeeder, parseBusLocation, minsAway, stopsAway, fallbackLoc, batchTimeout, coalesced } from './realtime.ts';
 
 const item = (id: string, ord: number, plate = 'null') => `<item><plateNo>${plate}</plateNo><stationId>${id}</stationId><stationOrd>${ord}</stationOrd></item>`;
 const xml = `<response><header><resultCode>00</resultCode></header><body><items>${[
@@ -158,23 +158,25 @@ test('coalesced: 같은 키는 한 번만 부르고, 실패·만료 뒤에는 �
   await assert.rejects(boom()); // 예외도 남지 않음
 });
 
-test('종점 추정 연결: schedules.estMin이 첫 구간 estMin으로 들어가고 추정 시각이 "추정"으로 계산된다', async () => {
-  const { arrivalMin } = await import('./eta.ts');
-  const ride = { busNos: ['365'], routeIds: ['405136501'], stationId: '405000153', from: '공항', to: '시청', stops: 4 };
-  const r0 = { candidate: { legs: [{ walkBeforeMin: 2, rideMin: 10 }], walkAfterMin: 3 }, rides: [ride], fare: 0, odsayMin: 15 };
-  const r = applyRealtime(r0, {}, {}, { estMin: { '405136501:405000153': 7.5 } });
-  assert.equal(r.candidate.legs[0].estMin, 7.5);
-  const eta = arrivalMin(r.candidate)!;
-  assert.deepEqual({ min: eta.min, how: eta.boards[0].how, source: eta.source }, { min: 20.5, how: 'estimate', source: 'estimate' });
+// 302 제주대(2026-12-15): 302-4는 제주대가 기점이라 출발 전에는 실시간에 안 보인다. 제주대로 들어오는 302-1 버스로 확인한다
+test('viaFeeder: 들어오는 버스가 시간표 출발보다 늦으면 그 도착 + 회차 1분에 출발, 이르면 시간표 출발, 속도 배율은 기점→정류장 소요에만', () => {
+  // 이 정류장까지 시간표 소요(lead) 2분. 출발 3·18·33분 뒤 (정류장 도착 5·20·35). 들어오는 버스 6분·19분 뒤 기점 도착, 속도 1.5배
+  const { live, rest } = viaFeeder([5, 20, 35], 2, 1.5, 0, [6, 19]);
+  assert.deepEqual(live, [10, 23]); // 7분(6+1) 출발 + 3 → 10분, 18분 출발인데 들어오는 차 19+1=20분 → 23분
+  assert.deepEqual(rest, [33 + 3]); // 짝 없는 출발은 시간표 출발 + 소요 × 배율
+});
+test('viaFeeder: 기점에 서 있는 차는 가장 이른 출발을 맡고, 너무 늦게 오는 차(20분 넘게)는 다음 출발과 짝짓는다', () => {
+  const { live, rest } = viaFeeder([3, 13, 40], 0, 1, 1, [35]);
+  assert.deepEqual(live, [3, 40]); // 서 있는 차 3분, 35분 뒤 들어오는 차는 13분 출발엔 22분 늦어 40분 출발과
+  assert.deepEqual(rest, [13]);
 });
 
-test('실시간 우선: 같은 노선의 출발 전(pending) 버스가 실시간 버스보다 이르면 시간표가 틀린 것이라 뺀다, 다른 가지는 남김', () => {
+test('출발 전(pending) 버스는 서버가 거른 그대로 쓴다: 들어오는 버스로 확인한 실시간(rtMin)보다 이른 미확인 출발도 남는다 (2026-12-15 검수)', () => {
   const k1 = '405136501:405000153', k2 = '405146501:405000153';
-  const r = applyRealtime(route, { [k1]: [4], [k2]: [] }, {}, { rtMin: { [k1]: [8] }, pending: { [k1]: [5, 30], [k2]: [6] } });
-  assert.deepEqual(r.candidate.legs[0].pendingMin, [6, 30]); // 365의 5분(실시간 8분 버스보다 이름)은 버림
-  // 첫 구간: 365 실시간 8분이 기준 (예전에는 시간표 5분 버스를 먼저 골랐다)
-  const only = applyRealtime(route, { [k1]: [4] }, {}, { rtMin: { [k1]: [8] }, pending: { [k1]: [5, 30] } });
-  assert.deepEqual(arrivalMin(only.candidate)?.boards[0], { at: 8, atStop: 3, how: 'realtime' });
+  // 365: 5분 출발은 확인 못 함(pending), 31분 출발은 들어오는 버스로 확인(rtMin). 예전에는 5분을 지웠다
+  const r = applyRealtime(route, { [k1]: [], [k2]: [] }, {}, { rtMin: { [k1]: [31] }, pending: { [k1]: [5], [k2]: [6] } });
+  assert.deepEqual(r.candidate.legs[0].pendingMin, [5, 6]);
+  assert.deepEqual(r.candidate.legs[0].nextBusesMin, [31]);
 });
 
 test('같은 구간에서 실시간을 못 받은 가지 노선은 그 노선 시간표만 쓴다', () => {
@@ -193,4 +195,22 @@ test('applyRealtime: 모든 가지 노선에 시간표(오늘 남은 차나 첫�
   const both = applyRealtime(mk(['A', 'B']), { 'A:S': [] }, {}, sched).candidate.legs[0];
   assert.deepEqual({ k: both.ttKnown, f: both.firstMin }, { k: true, f: 447 });
   assert.equal(applyRealtime(mk(['A', 'C']), { 'A:S': [] }, {}, sched).candidate.legs[0].ttKnown, undefined);
+});
+
+// 실시간 속도 (2026-12-15): 버스가 정류장을 옮긴 실제 시간 ÷ 시간표 소요
+test('moved: 기록 사이 버스를 순서대로 이어 정류장을 옮긴 시간만 센다 (서 있던 차는 안 셈), 시간표 정류장당 0.5분이면 배율 (4+10)/(2+10)', () => {
+  const snaps = [{ t: 0, ords: [5, 10] }, { t: 60_000, ords: [10, 6] }, { t: 120_000, ords: [7, 12] }];
+  const ev = moved(snaps, (o) => o * 0.5, 120_000);
+  assert.deepEqual(ev, { el: 4, tr: 2 }); // 5→6 1분, 6→7 1분, 10→12 2분
+  assert.equal(paceFrom(ev), 14 / 12);
+});
+test('moved: 기록이 2분 넘게 벌어지면 잇지 않고, 15분 지난 이동은 안 센다, 잰 게 없으면 배율 undefined', () => {
+  assert.deepEqual(moved([{ t: 0, ords: [5] }, { t: 200_000, ords: [7] }], (o) => o, 200_000), { el: 0, tr: 0 });
+  assert.deepEqual(moved([{ t: 0, ords: [5] }, { t: 60_000, ords: [6] }], (o) => o, 60_000 + 15 * 60_000), { el: 0, tr: 0 });
+  assert.equal(paceFrom({ el: 0, tr: 0 }), undefined);
+  assert.equal(paceFrom({ el: 100, tr: 10 }), 1.8); // 너무 느린 값은 자름
+});
+test('viaFeeder: 기점에 서 있는 차가 출발 시각(2분 전)을 넘겼으면 지금 떠나는 것으로', () => {
+  assert.deepEqual(viaFeeder([-2, 13], 0, 1, 1, []), { live: [0], rest: [13] });
+  assert.equal(paceFrom({ el: 0.1, tr: 0.1 }, 1.15), (0.1 + 11.5) / 10.1); // 잰 게 적으면 시간대 어림값 쪽
 });

@@ -44,3 +44,15 @@ export const ONBUS_NEAR_M = 50; // 노선 선에서 이 거리 + GPS 정확도 �
 export const ONBUS_STOPS = 1; // 내 위치와 버스 위치가 이 정류장 수 안이면 겹친다
 export const ONBUS_HEADING_DEG = 90; // 내 진행 방향과 노선 방향이 이보다 어긋나면 반대 방향 노선으로 본다
 export const ONBUS_MAX_ROUTES = 10; // 실시간을 조회할 후보 노선 수 (가까운 순)
+
+// 실시간 속도 배율 (lib/realtime.ts movedPace): 최근 PACE_WINDOW_MS 동안 그 노선 버스가 정류장을 옮긴 실제 시간 ÷ 시간표 소요.
+// 2026-12-15(화) 16~17시 29개 노선 실측: 시간표만 쓰면 10정류장 뒤 도착 오차 평균 2.6분, 이 배율을 쓰면 2.1분
+export const PACE_WINDOW_MS = 15 * 60_000;
+export const PACE_GAP_MS = 120_000; // 위치 기록 사이가 이보다 벌어지면 같은 버스로 잇지 않는다 (그 사이 몇 정류장 갔는지 모름)
+export const PACE_STEP = 6; // 기록 한 번 사이에 이보다 많이 나아가면 다른 버스로 봄
+export const PACE_K = 10; // 시간표대로(1배)를 이 분만큼 섞는다 (잰 소요가 짧을 때 크게 흔들리지 않게)
+export const PACE_LO = 0.7, PACE_HI = 1.8; // 배율을 이 안으로 자름
+export const FEEDER_M = 300; // 같은 번호 노선의 종점이 우리 노선 기점에서 이 안이면 그 노선 버스가 회차해서 우리 노선으로 출발한다고 봄 (302-1 제주대 → 302-4)
+export const FEEDER_STOPS = 10; // 탈 정류장이 기점에서 이 정류장 수 안일 때만 들어오는 노선도 실시간 조회 (먼 정류장은 이미 달리는 버스가 먼저 옴)
+export const TURN_MIN = 1; // 들어온 버스가 기점에서 다시 출발하기까지 최소 분 (회차)
+export const FEEDER_LATE_MAX_MIN = 20; // 들어오는 버스가 시간표 출발보다 이보다 늦으면 그 출발은 다른 차가 맡는다고 봄

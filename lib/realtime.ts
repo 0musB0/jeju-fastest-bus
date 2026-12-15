@@ -1,5 +1,5 @@
 import { legFare, routeFare, type Route } from './odsay.ts';
-import { MIN_PER_STOP } from './config.ts';
+import { FEEDER_LATE_MAX_MIN, MIN_PER_STOP, PACE_GAP_MS, PACE_HI, PACE_K, PACE_LO, PACE_STEP, PACE_WINDOW_MS, TURN_MIN } from './config.ts';
 import type { Trip } from './direct.ts';
 // 제주 버스정보(busopen) BusLocation 응답(XML) 해석. 외부 호출 없음.
 // 응답은 노선의 모든 정류장을 순서대로 주고, 버스가 있는 정류장에만 plateNo가 붙는다.
@@ -39,6 +39,53 @@ function ahead(loc: { stationId: string; ord: number; bus: boolean }[], stationI
   return away.sort((a, b) => a - b);
 }
 
+// 노선의 지금 속도: 시간표는 기점 출발 시각으로만 쓰고, 정류장 사이 소요는 버스가 실제로 정류장을 옮긴 시간으로 잰다 (Mus 요청 2026-12-15).
+// snaps = 최근 위치 기록(오래된 순, 기점에 서 있는 차는 뺀 순번들). 버스는 앞지르지 않는다고 보고 기록 사이를 순서대로 잇는다.
+// el = 최근 PACE_WINDOW_MS 안에 버스들이 정류장을 옮기는 데 실제로 걸린 분의 합, tr = 같은 구간의 시간표 소요 합 (offset = 순번 → 기점부터 분)
+// 단순화: 처음 본 순간부터 재므로 그 정류장에 먼저 와 있던 시간은 빠진다(약간 빠르게). 기록이 PACE_GAP_MS 넘게 벌어지면 잇지 않는다
+export type Snap = { t: number; ords: number[] };
+export function moved(snaps: Snap[], offset: (ord: number) => number, now: number): { el: number; tr: number } {
+  let live: { ord: number; t: number }[] = [], el = 0, tr = 0, prevT = -Infinity;
+  for (const { t, ords } of snaps) {
+    if (t - prevT > PACE_GAP_MS) live = [];
+    prevT = t;
+    const next: { ord: number; t: number }[] = [];
+    let j = 0;
+    for (const o of [...ords].sort((a, b) => b - a)) {
+      while (j < live.length && live[j].ord > o) j++;
+      const b = live[j];
+      if (!b || o - b.ord > PACE_STEP) { next.push({ ord: o, t }); continue; }
+      j++;
+      if (o === b.ord) { next.push(b); continue; }
+      if (t > now - PACE_WINDOW_MS) (el += (t - b.t) / 60000), (tr += offset(o) - offset(b.ord));
+      next.push({ ord: o, t });
+    }
+    live = next;
+  }
+  return { el, tr };
+}
+// 잰 값 → 배율 (1 = 시간표대로). 기본값(prior, 시간대 어림값)을 PACE_K분만큼 섞어 몇 정류장 잰 것으로 크게 흔들리지 않게 한다. 잰 것이 없으면 undefined
+export const paceFrom = ({ el, tr }: { el: number; tr: number }, prior = 1) => (tr > 0 ? Math.min(PACE_HI, Math.max(PACE_LO, (el + PACE_K * prior) / (tr + PACE_K))) : undefined);
+
+// 기점을 아직 안 떠난 버스(시간표 pending)를 실시간으로 확인한다. 기점으로 들어오는 같은 번호 버스(302-1이 제주대에 닿아 302-4로 다시 출발하듯
+// 방향만 바뀌는 차)가 기점에 닿는 시각(feeder, 지금부터 분, 가까운 순)을 시간표 출발과 순서대로 짝짓는다.
+// 출발 = max(시간표 출발, 들어오는 차 도착 + 회차 TURN_MIN). 들어오는 차가 시간표 출발보다 FEEDER_LATE_MAX_MIN 넘게 늦으면 그 출발은 다른 차(차고지)가 맡는다고 보고 넘긴다.
+// parked = 이미 기점에 서 있는 버스 수 (가장 이른 출발부터 맡음). 짝지은 출발은 live(실시간 확인), 나머지는 rest(시간표 출발, 실시간 미확인).
+// pend = 시간표상 이 정류장에 오는 분(지금부터, 가까운 순), lead = 기점 → 이 정류장 시간표 소요, pace = 실시간 속도 배율 (lib/timetable.ts livePace)
+// 단순화: 들어오는 차 한 대가 같은 기점에서 출발하는 가지 노선 여럿에 다 짝지어질 수 있다 (구간에서 가장 이른 값을 쓰므로 조금 이르게 나올 수 있음)
+export function viaFeeder(pend: number[], lead: number, pace: number, parked: number, feeder: number[]): { live: number[]; rest: number[] } {
+  const live: number[] = [], rest: number[] = [];
+  let j = 0;
+  pend.forEach((m, k) => {
+    const dep = m - lead;
+    if (k < parked) return live.push(Math.max(dep, 0) + lead * pace); // 서 있는 차는 출발 시각이 지났으면 지금 떠남
+    const f = feeder[j];
+    if (f !== undefined && f <= dep + FEEDER_LATE_MAX_MIN) (j++, live.push(Math.max(dep, f + TURN_MIN) + lead * pace));
+    else rest.push(dep + lead * pace);
+  });
+  return { live, rest };
+}
+
 // 배차 간격 추정: 노선 한 방향을 다 도는 시간 ÷ 지금 그 노선에 있는 버스 수. 버스가 없으면 undefined.
 // 단순화: 시간표가 없어 운행 중인 버스 수로 간격을 추정함, 시간표를 구하면 교체
 export function headwayMin(loc: { bus: boolean }[]): number | undefined {
@@ -49,8 +96,7 @@ export function headwayMin(loc: { bus: boolean }[]): number | undefined {
 export type PlanResults = Record<string, number[] | { error: string }>;
 export type Headways = Record<string, number>;
 // 시간표: "노선:정류장" → 지금부터 몇 분 뒤 오는지 / 오늘 운행이 끝났으면 첫차 시각(자정부터 분)
-// estMin: 종점 추정 (출발지가 노선 첫 정류장일 때 이 정류장에 닿는 분, lib/eta.ts terminalEstimateMin)
-export type Schedules = { rtMin?: Record<string, number[]>; scheduled?: Record<string, number[]>; pending?: Record<string, number[]>; firstBus?: Record<string, number>; estMin?: Record<string, number> };
+export type Schedules = { rtMin?: Record<string, number[]>; scheduled?: Record<string, number[]>; pending?: Record<string, number[]>; firstBus?: Record<string, number> };
 
 // 서버에 보낼 "노선:정류장" 쌍. first = 첫 버스(실시간 대상), 아니면 환승 버스(시간표만 씀).
 // ODsay 구간 → "노선:탈 정류장:내릴 정류장". 서버가 우리 노선 데이터에서 그 노선이 두 정류장에 차례로 서는지 확인한다.
@@ -92,17 +138,16 @@ export function applyRealtime(route: Route, results: PlanResults, headways: Head
       const firsts = ride.routeIds.flatMap((id) => sched.firstBus?.[ttOf(id)] ?? []);
       if (firsts.length) Object.assign(next, { firstMin: Math.min(...firsts) });
     }
-    const est = ride.routeIds.map((id) => sched.estMin?.[`${id}:${ride.stationId}`]).filter((v): v is number => v !== undefined);
-    if (est.length) Object.assign(next, { estMin: Math.min(...est) });
     // 단순화: 이 구간의 정류장당 평균 소요(탑승 시간 ÷ 정류장 수)를 버스가 오는 길에도 씀, 신호·정차 편차는 무시
     const perStop = ride.stops > 0 && leg.rideMin > 0 ? leg.rideMin / ride.stops : MIN_PER_STOP;
     const found = ride.routeIds.map((id) => results[`${id}:${ride.stationId}`]).filter(Array.isArray);
     // 서버가 시간표로 잰 분(rtMin)이 있으면 그것을, 없으면 정류장 수 × 평균 (시간표 없는 노선)
     const minsOf = (id: string): number[] => { const k = `${id}:${ride.stationId}`, v = results[k]; return Array.isArray(v) ? sched.rtMin?.[k] ?? v.map((n) => n * perStop) : []; };
     const mins = ride.routeIds.flatMap(minsOf).sort((a, b) => a - b);
-    // 실시간에 안 보이는 버스(아직 기점 출발 전). 같은 노선에서 출발 전 버스는 이미 달리는 그 노선 버스보다 먼저 올 수 없다:
-    // 시간표상 출발 전인데 실시간 버스보다 이르면 시간표가 틀린 것(그 버스가 벌써 떠난 것)이라 뺀다. 그래야 실시간이 기준이 된다 (2026-12-02)
-    const pendOf = (id: string) => { const p = sched.pending?.[`${id}:${ride.stationId}`] ?? [], m = minsOf(id); return m.length ? p.filter((x) => x > Math.max(...m)) : p; };
+    // 실시간에 안 보이는 버스(아직 기점 출발 전). 같은 노선에서 출발 전 버스는 이미 달리는 그 노선 버스보다 먼저 올 수 없어서 그보다 이른 것은
+    // 서버(/api/plan)가 빼고 보낸다 (2026-12-02). 여기서 다시 거르면 안 된다: rtMin에는 들어오는 버스로 확인한 출발 전 버스도 있어서,
+    // 그보다 이른 실시간 미확인 출발까지 지워졌다 (2026-12-15 검수)
+    const pendOf = (id: string) => sched.pending?.[`${id}:${ride.stationId}`] ?? [];
     const pend = ride.routeIds.flatMap(pendOf).sort((a, b) => a - b); // 환승 구간도
     if (pend.length) Object.assign(next, { pendingMin: pend });
     // 같은 구간의 다른 가지 노선 중 실시간을 못 받은 노선(조회 칸 밖·실패)은 그 노선만 시간표로 (실시간을 받은 노선의 시간표는 안 씀)

@@ -194,3 +194,4 @@ test('공휴일 목록이 올해(11월부터는 내년)까지 있다', { skip: !
   const [y, m] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit' }).format(new Date()).split('-').map(Number);
   assert.ok(HOLIDAY_LAST_YEAR >= (m >= 11 ? y + 1 : y), `HOLIDAYS가 ${HOLIDAY_LAST_YEAR}년까지만 있어요. ${m >= 11 ? y + 1 : y}년 공휴일을 더하세요`);
 });
+

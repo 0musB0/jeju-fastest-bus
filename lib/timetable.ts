@@ -262,3 +262,4 @@ export function kstMinutes(now: Date): number {
 
 // 지금 탈 때의 탑승 시간 배율: 평일 퇴근 시간만 1보다 크다 (lib/config.ts RUSH_RIDE)
 export const rideFactor = (now: Date) => (kstDay(now) === WEEKDAY ? RUSH_RIDE[Math.floor(kstMinutes(now) / 60)] ?? 1 : 1);
+
