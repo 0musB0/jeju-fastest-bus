@@ -148,3 +148,22 @@ test('me: 움직이며 노선 위에 있고 그 구간에 버스가 있으면 �
   assert.deepEqual(await (await call(`me=${mine(r0)}&acc=500&spd=10`)).json(), { onBus: [] }); // GPS 부정확
   assert.deepEqual(await (await call('me=0,0&spd=10')).json(), { onBus: [] }); // 제주 밖
 });
+
+// 302 제주대(2026-12-15): 302-4는 제주대가 기점이라 출발 전에는 위치가 안 잡힌다. 제주대로 들어오는 302-1 버스로 출발 전 버스를 실시간 확인한다
+test('기점 출발 전 버스: 기점으로 들어오는 같은 번호 노선(302-1)도 조회해, 그 버스가 오면 실시간(rtMin)으로', async () => {
+  const out = allRoutes.find((r) => (r as { no?: string }).no === '302-4'), inb = allRoutes.find((r) => (r as { no?: string }).no === '302-1');
+  if (!out || !inb) return; // 노선 개편으로 없어지면 건너뜀
+  busopenCalls = 0;
+  globalThis.fetch = (async (url: string) => {
+    busopenCalls++;
+    const id = new URL(url).searchParams.get('route'), stops = allRoutes.find((r) => r.id === id)?.stops ?? [];
+    // 302-1: 끝에서 셋째 정류장에 버스 한 대 (제주대까지 2정류장)
+    const items = stops.map((s, i) => `<item><plateNo>${id === inb.id && i === stops.length - 3 ? '제주70자1234' : 'null'}</plateNo><stationId>${s}</stationId><stationOrd>${i + 1}</stationOrd></item>`).join('');
+    return new Response(`<response><header><resultCode>00</resultCode></header><body><items>${items}</items></body></response>`);
+  }) as typeof fetch;
+  const k = `${out.id}:${out.stops[0]}`;
+  const j = await (await call(`q=${k}`)).json();
+  assert.deepEqual(j.results[k], []); // 302-4 자체에는 버스가 없다
+  if (!j.pending[k] && !j.rtMin[k]?.length) return; // 지금 시각에 시간표상 출발이 없으면(심야) 확인할 것 없음
+  assert.ok(j.rtMin[k]?.length >= 1, '들어오는 302-1 버스로 출발 전 버스를 실시간 확인');
+});

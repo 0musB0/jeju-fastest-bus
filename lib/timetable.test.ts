@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { livePace, rideFactor, arrivals, buildEntry, firstAt, kstDay, kstMinutes, offsetAt, parseTime, sameStop, tripsFor, HOLIDAY_LAST_YEAR } from './timetable.ts';
+import { rideFactor, arrivals, buildEntry, firstAt, kstDay, kstMinutes, offsetAt, parseTime, sameStop, tripsFor, HOLIDAY_LAST_YEAR } from './timetable.ts';
 
 test('시각 칸 읽기', () => {
   assert.equal(parseTime('5:50(출발)'), 350);
@@ -195,14 +195,3 @@ test('공휴일 목록이 올해(11월부터는 내년)까지 있다', { skip: !
   assert.ok(HOLIDAY_LAST_YEAR >= (m >= 11 ? y + 1 : y), `HOLIDAYS가 ${HOLIDAY_LAST_YEAR}년까지만 있어요. ${m >= 11 ? y + 1 : y}년 공휴일을 더하세요`);
 });
 
-// 실시간 속도 배율 (2026-12-15): 기점 출발 시각만 시간표, 속도는 달리는 버스로
-test('livePace: 시간표 30분 걸릴 곳에 있는 버스가 40분 전에 떠났으면 (40+10)/(30+10)=1.25배', () => {
-  const e = { p: [0, 0, 30, 30], t: [600, 640, 700] }; // 정류장당 1분, 10:00·10:40·11:40 출발
-  assert.equal(livePace(e, [30], 640), 1.25); // 지금 10:40, 30번째 정류장 버스 = 10:00 출발 (10:40 출발은 0분이라 짝 불가)
-});
-test('livePace: 갓 출발한 버스는 짝짓기에만 쓰고, 버스가 없으면 undefined, 너무 느린 값은 1.8배로 자름', () => {
-  const e = { p: [0, 0, 60, 60], t: [600, 620, 640] };
-  assert.equal(livePace(e, [2, 10], 642), (22 + 10) / (10 + 10)); // 2번 정류장 = 10:40 출발, 10번 = 10:20 출발(22분째)
-  assert.equal(livePace(e, [], 642), undefined);
-  assert.equal(livePace({ p: [0, 0, 60, 60], t: [400] }, [10], 642), 1.8);
-});

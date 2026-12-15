@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { viaFeeder, parseBusLocation, minsAway, stopsAway, fallbackLoc, batchTimeout, coalesced } from './realtime.ts';
+import { moved, paceFrom, viaFeeder, parseBusLocation, minsAway, stopsAway, fallbackLoc, batchTimeout, coalesced } from './realtime.ts';
 
 const item = (id: string, ord: number, plate = 'null') => `<item><plateNo>${plate}</plateNo><stationId>${id}</stationId><stationOrd>${ord}</stationOrd></item>`;
 const xml = `<response><header><resultCode>00</resultCode></header><body><items>${[
@@ -196,4 +196,18 @@ test('applyRealtime: 모든 가지 노선에 시간표(오늘 남은 차나 첫�
   const both = applyRealtime(mk(['A', 'B']), { 'A:S': [] }, {}, sched).candidate.legs[0];
   assert.deepEqual({ k: both.ttKnown, f: both.firstMin }, { k: true, f: 447 });
   assert.equal(applyRealtime(mk(['A', 'C']), { 'A:S': [] }, {}, sched).candidate.legs[0].ttKnown, undefined);
+});
+
+// 실시간 속도 (2026-12-15): 버스가 정류장을 옮긴 실제 시간 ÷ 시간표 소요
+test('moved: 기록 사이 버스를 순서대로 이어 정류장을 옮긴 시간만 센다 (서 있던 차는 안 셈), 시간표 정류장당 0.5분이면 배율 (4+10)/(2+10)', () => {
+  const snaps = [{ t: 0, ords: [5, 10] }, { t: 60_000, ords: [10, 6] }, { t: 120_000, ords: [7, 12] }];
+  const ev = moved(snaps, (o) => o * 0.5, 120_000);
+  assert.deepEqual(ev, { el: 4, tr: 2 }); // 5→6 1분, 6→7 1분, 10→12 2분
+  assert.equal(paceFrom(ev), 14 / 12);
+});
+test('moved: 기록이 2분 넘게 벌어지면 잇지 않고, 15분 지난 이동은 안 센다, 잰 게 없으면 배율 undefined', () => {
+  assert.deepEqual(moved([{ t: 0, ords: [5] }, { t: 200_000, ords: [7] }], (o) => o, 200_000), { el: 0, tr: 0 });
+  assert.deepEqual(moved([{ t: 0, ords: [5] }, { t: 60_000, ords: [6] }], (o) => o, 60_000 + 15 * 60_000), { el: 0, tr: 0 });
+  assert.equal(paceFrom({ el: 0, tr: 0 }), undefined);
+  assert.equal(paceFrom({ el: 100, tr: 10 }), 1.8); // 너무 느린 값은 자름
 });

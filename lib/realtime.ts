@@ -1,5 +1,5 @@
 import { legFare, routeFare, type Route } from './odsay.ts';
-import { FEEDER_LATE_MAX_MIN, MIN_PER_STOP, TURN_MIN } from './config.ts';
+import { FEEDER_LATE_MAX_MIN, MIN_PER_STOP, PACE_GAP_MS, PACE_HI, PACE_K, PACE_LO, PACE_STEP, PACE_WINDOW_MS, TURN_MIN } from './config.ts';
 import type { Trip } from './direct.ts';
 // 제주 버스정보(busopen) BusLocation 응답(XML) 해석. 외부 호출 없음.
 // 응답은 노선의 모든 정류장을 순서대로 주고, 버스가 있는 정류장에만 plateNo가 붙는다.
@@ -38,6 +38,34 @@ function ahead(loc: { stationId: string; ord: number; bus: boolean }[], stationI
   });
   return away.sort((a, b) => a - b);
 }
+
+// 노선의 지금 속도: 시간표는 기점 출발 시각으로만 쓰고, 정류장 사이 소요는 버스가 실제로 정류장을 옮긴 시간으로 잰다 (Mus 요청 2026-12-15).
+// snaps = 최근 위치 기록(오래된 순, 기점에 서 있는 차는 뺀 순번들). 버스는 앞지르지 않는다고 보고 기록 사이를 순서대로 잇는다.
+// el = 최근 PACE_WINDOW_MS 안에 버스들이 정류장을 옮기는 데 실제로 걸린 분의 합, tr = 같은 구간의 시간표 소요 합 (offset = 순번 → 기점부터 분)
+// 단순화: 처음 본 순간부터 재므로 그 정류장에 먼저 와 있던 시간은 빠진다(약간 빠르게). 기록이 PACE_GAP_MS 넘게 벌어지면 잇지 않는다
+export type Snap = { t: number; ords: number[] };
+export function moved(snaps: Snap[], offset: (ord: number) => number, now: number): { el: number; tr: number } {
+  let live: { ord: number; t: number }[] = [], el = 0, tr = 0, prevT = -Infinity;
+  for (const { t, ords } of snaps) {
+    if (t - prevT > PACE_GAP_MS) live = [];
+    prevT = t;
+    const next: { ord: number; t: number }[] = [];
+    let j = 0;
+    for (const o of [...ords].sort((a, b) => b - a)) {
+      while (j < live.length && live[j].ord > o) j++;
+      const b = live[j];
+      if (!b || o - b.ord > PACE_STEP) { next.push({ ord: o, t }); continue; }
+      j++;
+      if (o === b.ord) { next.push(b); continue; }
+      if (t > now - PACE_WINDOW_MS) (el += (t - b.t) / 60000), (tr += offset(o) - offset(b.ord));
+      next.push({ ord: o, t });
+    }
+    live = next;
+  }
+  return { el, tr };
+}
+// 잰 값 → 배율 (1 = 시간표대로). 시간표대로를 PACE_K분만큼 섞어 몇 정류장 잰 것으로 크게 흔들리지 않게 한다. 잰 것이 없으면 undefined
+export const paceFrom = ({ el, tr }: { el: number; tr: number }) => (tr > 0 ? Math.min(PACE_HI, Math.max(PACE_LO, (el + PACE_K) / (tr + PACE_K))) : undefined);
 
 // 기점을 아직 안 떠난 버스(시간표 pending)를 실시간으로 확인한다. 기점으로 들어오는 같은 번호 버스(302-1이 제주대에 닿아 302-4로 다시 출발하듯
 // 방향만 바뀌는 차)가 기점에 닿는 시각(feeder, 지금부터 분, 가까운 순)을 시간표 출발과 순서대로 짝짓는다.

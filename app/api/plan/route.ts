@@ -1,10 +1,10 @@
-import { headwayMin, parseBusLocation, minsAway, stopsAway, fallbackLoc, batchTimeout, coalesced, viaFeeder } from '../../../lib/realtime.ts';
+import { headwayMin, parseBusLocation, minsAway, stopsAway, fallbackLoc, batchTimeout, coalesced, moved, paceFrom, viaFeeder, type Snap } from '../../../lib/realtime.ts';
 import { guardRequest } from '../../../lib/guard.ts';
 import { getPlanData, getWalker } from '../../../lib/data.ts';
 import { distM, findTrips, inJeju, legPath, type Trip } from '../../../lib/direct.ts';
 import { candidates, matchBuses } from '../../../lib/onbus.ts';
-import { arrivals, firstAt, kstDay, kstMinutes, livePace, offsetAt, rideFactor } from '../../../lib/timetable.ts';
-import { FEEDER_M, FEEDER_STOPS, LOC_TTL_MS, MIN_PER_STOP, ONBUS_MAX_ROUTES, PLAN_RATE_PER_MIN, WALK_DETOUR, WALK_M_PER_MIN, WALK_TREE_M } from '../../../lib/config.ts';
+import { arrivals, firstAt, kstDay, kstMinutes, offsetAt, rideFactor } from '../../../lib/timetable.ts';
+import { FEEDER_M, FEEDER_STOPS, LOC_TTL_MS, PACE_GAP_MS, PACE_WINDOW_MS, MIN_PER_STOP, ONBUS_MAX_ROUTES, PLAN_RATE_PER_MIN, WALK_DETOUR, WALK_M_PER_MIN, WALK_TREE_M } from '../../../lib/config.ts';
 
 // 실시간: 노선별 버스 위치 → 우리 정류장까지 남은 정류장 수. 우리 데이터로 경로 후보(직행·환승 1번)도 여기서 찾는다.
 // 그 노선의 정류장 목록에 있는 정류장만 받고, 고정된 BusLocation 주소만 부르므로 아무 데나 부르는 프록시가 되지 않는다.
@@ -23,6 +23,10 @@ const point = (v: string | null) => {
   return inJeju({ lat, lng }) ? { lat, lng } : null;
 };
 
+// 노선별 최근 버스 위치 기록 (함수 인스턴스 메모리, 노선 속도 재기, lib/realtime.ts moved). 같은 노선은 LOC_TTL_MS(15초)에 한 번만 쌓인다.
+// 단순화: 인스턴스끼리 공유하지 않아 처음 검색은 기록이 없을 수 있다 (그때는 시간대 어림값). 20초 갱신이 이어지면 1~2분 안에 쌓인다
+const hist = new Map<string, Snap[]>();
+const noIds = new Map<string, string[]>(); // 번호("302") → 가지 노선 ID들 (속도 기록을 가지 노선끼리 나눠 씀)
 // 노선 → 기점으로 들어오는 같은 번호 노선들 (종점이 우리 기점에서 FEEDER_M 안, 기점·종점이 가까운 순환 노선은 자기 자신도). 데이터는 배포마다 같으므로 한 번만 계산
 const feederCache = new Map<string, string[]>();
 
@@ -34,7 +38,14 @@ const busLocation = (r: string, timeoutMs: number, deadline: number) => coalesce
   let loc = await fetchLocation(r, timeoutMs);
   // 실패하면 짧게 쉬고 1회 재시도 (남은 시간이 충분할 때만, 이 노선만)
   if (!loc.ok && deadline - Date.now() > 2500) { await new Promise((ok) => setTimeout(ok, 300)); loc = await fetchLocation(r, Math.min(timeoutMs, deadline - Date.now() - 100)); }
-  if (loc.ok) lastOk.set(r, { t: Date.now(), loc });
+  if (loc.ok) {
+    const t = Date.now(), first = Math.min(...loc.stops.map((x) => x.ord));
+    lastOk.set(r, { t, loc });
+    // 속도를 재려고 버스 위치를 남긴다 (기점에 서 있는 차는 출발 대기라 뺌)
+    const h = (hist.get(r) ?? []).filter((x) => t - x.t < PACE_WINDOW_MS + PACE_GAP_MS).slice(-80);
+    h.push({ t, ords: loc.stops.filter((x) => x.bus && x.ord > first).map((x) => x.ord) });
+    hist.set(r, h);
+  }
   return loc;
 }, (loc) => loc.ok);
 async function fetchLocation(r: string, timeoutMs: number) {
@@ -145,23 +156,29 @@ export async function GET(req: Request) {
     }));
   }
 
-  // 노선별 지금 속도 배율: 시간표는 기점 출발 시각으로만 쓰고 정류장 사이 소요는 달리는 버스로 잰 배율을 곱한다 (Mus 요청 2026-12-15, lib/timetable.ts livePace).
-  // 못 재면 같은 번호 다른 가지 노선의 평균, 그것도 없으면 시간대 어림값(RUSH_RIDE)
-  const nowF = now + date.getUTCSeconds() / 60;
-  const pace: Record<string, number> = {};
-  for (const [r, loc] of locs) {
-    const e = tableOf(routeById.get(r));
-    if (!loc.ok || !e || !loc.stops.length) continue;
-    const first = Math.min(...loc.stops.map((x) => x.ord));
-    const v = livePace(e, loc.stops.filter((x) => x.bus && x.ord > first).map((x) => x.ord - 1), nowF, today);
-    if (v !== undefined) pace[r] = Math.round(v * 100) / 100;
-  }
-  const byNo = Map.groupBy(Object.entries(pace), ([r]) => routeById.get(r)?.no.split('-')[0]);
-  const paceOf = (r: string) => { const sib = byNo.get(routeById.get(r)?.no.split('-')[0]); return pace[r] ?? (sib ? sib.reduce((a, [, v]) => a + v, 0) / sib.length : rf); };
+  // 노선별 지금 속도 배율: 시간표는 기점 출발 시각으로만 쓰고 정류장 사이 소요는 최근 버스들이 실제로 걸린 시간으로 잰 배율을 곱한다 (Mus 요청 2026-12-15).
+  // 그 노선 기록이 없으면 같은 번호 다른 가지 노선의 기록을 합쳐서, 그것도 없으면 시간대 어림값(RUSH_RIDE)
+  const ev = new Map<string, { el: number; tr: number }>();
+  const evOf = (r: string) => {
+    let v = ev.get(r);
+    if (!v) {
+      const h = hist.get(r), e = tableOf(routeById.get(r));
+      ev.set(r, (v = h && e ? moved(h, (o) => offsetAt(e.p, o - 1), date.getTime()) : { el: 0, tr: 0 }));
+    }
+    return v;
+  };
+  if (!noIds.size) for (const x of routes) noIds.set(x.no.split('-')[0], [...(noIds.get(x.no.split('-')[0]) ?? []), x.id]);
+  const pace: Record<string, number> = {}; // 응답에도 담는다 (정확도 측정용)
+  const paceOf = (r: string) => {
+    if (pace[r] !== undefined) return pace[r];
+    const sib = (noIds.get(routeById.get(r)?.no.split('-')[0] ?? '') ?? []).filter((id) => hist.has(id)).map(evOf);
+    const v = paceFrom(evOf(r).tr ? evOf(r) : sib.reduce((a, x) => ({ el: a.el + x.el, tr: a.tr + x.tr }), { el: 0, tr: 0 }));
+    return (pace[r] = v === undefined ? rf : Math.round(v * 100) / 100);
+  };
   // 탑승 시간도 같은 배율로 다시 잰다 (findTrips는 후보를 고르려고 시간대 어림값으로 먼저 계산함)
   for (const t of trips) for (const l of t.legs) {
     const route = routeById.get(l.routeIds[0]), i = route?.stops.indexOf(l.fromId) ?? -1, j = route && i >= 0 ? route.stops.indexOf(l.toId, i + 1) : -1;
-    const measured = l.routeIds.find((id) => pace[id] !== undefined);
+    const measured = l.routeIds.find((id) => evOf(id).tr);
     if (route && j > i && i >= 0) l.rideMin = Math.round(rideMin(route, i, j) * paceOf(measured ?? route.id));
   }
 
