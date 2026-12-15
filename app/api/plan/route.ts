@@ -4,7 +4,7 @@ import { getPlanData, getWalker } from '../../../lib/data.ts';
 import { distM, findTrips, inJeju, legPath, type Trip } from '../../../lib/direct.ts';
 import { candidates, matchBuses } from '../../../lib/onbus.ts';
 import { arrivals, firstAt, kstDay, kstMinutes, offsetAt, rideFactor } from '../../../lib/timetable.ts';
-import { FEEDER_M, FEEDER_STOPS, LOC_TTL_MS, PACE_GAP_MS, PACE_WINDOW_MS, MIN_PER_STOP, ONBUS_MAX_ROUTES, PLAN_RATE_PER_MIN, WALK_DETOUR, WALK_M_PER_MIN, WALK_TREE_M } from '../../../lib/config.ts';
+import { FEEDER_LATE_MAX_MIN, FEEDER_M, FEEDER_STOPS, LOC_TTL_MS, PACE_GAP_MS, PACE_WINDOW_MS, MIN_PER_STOP, ONBUS_MAX_ROUTES, PLAN_RATE_PER_MIN, WALK_DETOUR, WALK_M_PER_MIN, WALK_TREE_M } from '../../../lib/config.ts';
 
 // 실시간: 노선별 버스 위치 → 우리 정류장까지 남은 정류장 수. 우리 데이터로 경로 후보(직행·환승 1번)도 여기서 찾는다.
 // 그 노선의 정류장 목록에 있는 정류장만 받고, 고정된 BusLocation 주소만 부르므로 아무 데나 부르는 프록시가 되지 않는다.
@@ -172,7 +172,7 @@ export async function GET(req: Request) {
   const paceOf = (r: string) => {
     if (pace[r] !== undefined) return pace[r];
     const sib = (noIds.get(routeById.get(r)?.no.split('-')[0] ?? '') ?? []).filter((id) => hist.has(id)).map(evOf);
-    const v = paceFrom(evOf(r).tr ? evOf(r) : sib.reduce((a, x) => ({ el: a.el + x.el, tr: a.tr + x.tr }), { el: 0, tr: 0 }));
+    const v = paceFrom(evOf(r).tr ? evOf(r) : sib.reduce((a, x) => ({ el: a.el + x.el, tr: a.tr + x.tr }), { el: 0, tr: 0 }), rf);
     return (pace[r] = v === undefined ? rf : Math.round(v * 100) / 100);
   };
   // 탑승 시간도 같은 배율로 다시 잰다 (findTrips는 후보를 고르려고 시간대 어림값으로 먼저 계산함)
@@ -232,17 +232,20 @@ export async function GET(req: Request) {
     // 아직 기점을 안 떠난 버스. 이미 달리는 같은 노선 버스보다 먼저 올 수는 없으므로 그보다 이른 것은 뺀다(그 차가 벌써 떠난 것)
     const running = rtMin[key] ?? [], lastRun = running.length ? Math.max(...running) : -Infinity;
     const notYet = a.filter((m) => m > lead && m + lead * (pc - 1) > lastRun);
-    const loc = locs.get(r);
-    if (notYet.length && loc?.ok && results[key] && Array.isArray(results[key])) {
-      // 기점에 서 있는 버스와 기점으로 들어오는 버스로 출발 전 버스를 실시간 확인
-      const parked = loc.stops[0]?.bus && loc.stops[0].ord === Math.min(...loc.stops.map((x) => x.ord)) ? 1 : 0;
+    const loc = locs.get(r), tracked = !!loc?.ok && Array.isArray(results[key]);
+    // 기점에 서 있는 버스와 기점으로 들어오는 버스로 출발 전 버스를 실시간 확인
+    const parked = tracked && loc?.ok && loc.stops[0]?.bus && loc.stops[0].ord === Math.min(...loc.stops.map((x) => x.ord)) ? 1 : 0;
+    // 기점에 서 있는 차는 출발 시각이 막 지난 운행일 수 있다(늦게 출발): 그 칸부터 맡긴다. 아니면 서 있는 차가 다음 출발로 밀려 붙는다
+    const late = parked ? arrivals(e, ord, now - FEEDER_LATE_MAX_MIN, FEEDER_LATE_MAX_MIN + lead, today).map((m) => m - FEEDER_LATE_MAX_MIN).filter((m) => m <= lead && m + lead * (pc - 1) > lastRun).at(-1) : undefined;
+    const queue = late !== undefined ? [late, ...notYet] : notYet;
+    if (queue.length && tracked) {
       const fin = nearStart(r, s) ? feeders(r).flatMap((f) => {
         const lf = locs.get(f), fr = routeById.get(f), ef = tableOf(fr);
         if (!lf?.ok || !fr) return [];
-        const stops = ef ? lf.stops.map((x, k) => (k === 0 ? { ...x, bus: false } : x)) : lf.stops; // 그 노선 기점에 서 있는 차는 아직 안 들어오는 중
+        const stops = lf.stops.map((x, k) => (k === 0 ? { ...x, bus: false } : x)); // 그 노선 기점에 서 있는 차는 아직 안 들어오는 중
         return ef ? minsAway(stops, fr.stops.at(-1)!, (o) => offsetAt(ef.p, o - 1) * paceOf(f)) ?? [] : (stopsAway(stops, fr.stops.at(-1)!) ?? []).map((n) => n * MIN_PER_STOP);
       }).sort((x, y) => x - y) : [];
-      const { live, rest } = viaFeeder(notYet, lead, pc, parked, fin);
+      const { live, rest } = viaFeeder(queue, lead, pc, parked, fin);
       if (live.length) rtMin[key] = [...running, ...live.map((m) => Math.round(m * 10) / 10)].sort((x, y) => x - y);
       if (rest.length) pending[key] = rest.map((m) => Math.round(m * 10) / 10);
     } else if (notYet.length) pending[key] = notYet.map((m) => Math.round((m + lead * (pc - 1)) * 10) / 10);
