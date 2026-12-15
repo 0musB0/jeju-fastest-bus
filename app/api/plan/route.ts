@@ -4,7 +4,7 @@ import { getPlanData, getWalker } from '../../../lib/data.ts';
 import { distM, findTrips, inJeju, legPath, type Trip } from '../../../lib/direct.ts';
 import { candidates, matchBuses } from '../../../lib/onbus.ts';
 import { arrivals, firstAt, kstDay, kstMinutes, offsetAt, rideFactor } from '../../../lib/timetable.ts';
-import { FEEDER_LATE_MAX_MIN, FEEDER_M, FEEDER_STOPS, LOC_TTL_MS, PACE_GAP_MS, PACE_WINDOW_MS, MIN_PER_STOP, ONBUS_MAX_ROUTES, PLAN_RATE_PER_MIN, WALK_DETOUR, WALK_M_PER_MIN, WALK_TREE_M } from '../../../lib/config.ts';
+import { ACTIVE_MS, FEEDER_LATE_MAX_MIN, FEEDER_M, FEEDER_STOPS, LOC_TTL_MS, PACE_GAP_MS, PACE_WINDOW_MS, MIN_PER_STOP, ONBUS_MAX_ROUTES, PLAN_RATE_PER_MIN, WALK_DETOUR, WALK_M_PER_MIN, WALK_TREE_M } from '../../../lib/config.ts';
 
 // 실시간: 노선별 버스 위치 → 우리 정류장까지 남은 정류장 수. 우리 데이터로 경로 후보(직행·환승 1번)도 여기서 찾는다.
 // 그 노선의 정류장 목록에 있는 정류장만 받고, 고정된 BusLocation 주소만 부르므로 아무 데나 부르는 프록시가 되지 않는다.
@@ -122,7 +122,10 @@ export async function GET(req: Request) {
     const route = routeById.get(r), e = tableOf(route), ord = route?.stops.indexOf(s) ?? -1;
     return e && ord >= 0 ? (arrivals(e, ord, now + at, 180, today)[0] ?? 9999) : 500;
   };
-  const legIds = (ids: string[], s: string, at = 0) => [...ids].sort((a, b) => soon(a, s, at) - soon(b, s, at))
+  // 최근(ACTIVE_MS 안)에 버스가 잡힌 가지 노선을 먼저: 가지 노선 절반이 시간표를 통째로 나눠 써서 시간표로는 순서가 같고,
+  // 그중 실제로 버스가 다니는 가지는 일부다 (281-1·2만 다니고 281-3·4는 빈 노선, 2026-12-15). 0 = 버스 있었음, 1 = 모름, 2 = 비어 있었음
+  const active = (r: string) => { const h = lastOk.get(r); return !h || date.getTime() - h.t > ACTIVE_MS || !h.loc.ok ? 1 : h.loc.stops.some((x) => x.bus) ? 0 : 2; };
+  const legIds = (ids: string[], s: string, at = 0) => [...ids].sort((a, b) => active(a) - active(b) || soon(a, s, at) - soon(b, s, at))
     .filter((r, i) => i === 0 || soon(r, s, at) <= 60).slice(0, 3);
   // ODsay 경로도 같은 정류장의 가지 노선들이 따로 들어오므로 정류장·번호로 묶어 같은 규칙을 쓴다
   const grouped = (ps: string[][]) => [...Map.groupBy(ps, ([r, st]) => `${st}:${routeById.get(r)?.no.split('-')[0]}`).values()]
@@ -175,11 +178,11 @@ export async function GET(req: Request) {
     const v = paceFrom(evOf(r).tr ? evOf(r) : sib.reduce((a, x) => ({ el: a.el + x.el, tr: a.tr + x.tr }), { el: 0, tr: 0 }), rf);
     return (pace[r] = v === undefined ? rf : Math.round(v * 100) / 100);
   };
-  // 탑승 시간도 같은 배율로 다시 잰다 (findTrips는 후보를 고르려고 시간대 어림값으로 먼저 계산함)
+  // 탑승 시간도 같은 배율로 다시 잰다 (findTrips는 후보를 고르려고 시간대 어림값 rf로 먼저 계산함). 정류장 순번을 다시 찾지 않고 배율만 바꾼다:
+  // 같은 정류장이 노선에 두 번 나오는 노선이 368개라 indexOf로 다시 찾으면 다른 구간을 잴 수 있다
   for (const t of trips) for (const l of t.legs) {
-    const route = routeById.get(l.routeIds[0]), i = route?.stops.indexOf(l.fromId) ?? -1, j = route && i >= 0 ? route.stops.indexOf(l.toId, i + 1) : -1;
     const measured = l.routeIds.find((id) => evOf(id).tr);
-    if (route && j > i && i >= 0) l.rideMin = Math.round(rideMin(route, i, j) * paceOf(measured ?? route.id));
+    l.rideMin = Math.round((l.rideMin / rf) * paceOf(measured ?? l.routeIds[0]));
   }
 
   const allPairs = [...pinPairs, ...pairs, ...tripFirst, ...laterPairs, ...tripLater].filter(([r]) => locs.has(r));
@@ -223,11 +226,10 @@ export async function GET(req: Request) {
   // 그래서 같은 정류장·같은 시간표를 쓰는 가지 노선을 한 묶음으로 본다: 묶음 중 실시간을 받은 노선이 있으면 못 받은 노선의 시간표는 안 쓰고,
   // 출발 전 버스는 묶음 전체의 달리는 버스보다 뒤인 것만 남긴다
   const groupOf = (r: string, s: string) => { const route = routeById.get(r), e = tableOf(route); return e && route ? `${s}|${route.no.split('-')[0]}|${e.t.join(',')}` : ''; };
-  const groupRun = new Map<string, number>(), groupTracked = new Set<string>();
+  const groupRun = new Map<string, number>();
   for (const [r, s] of allPairs) {
     const g = groupOf(r, s);
     if (!g || !Array.isArray(results[`${r}:${s}`])) continue;
-    groupTracked.add(g);
     const m = rtMin[`${r}:${s}`] ?? [];
     if (m.length) groupRun.set(g, Math.max(groupRun.get(g) ?? -Infinity, ...m));
   }
@@ -239,7 +241,8 @@ export async function GET(req: Request) {
     // 낮에 3시간 넘게 비는 노선도 많다(시골·관광지). 3시간 안에 없다고 "운행 끝"으로 보지 않는다.
     const key = `${r}:${s}`, pc = paceOf(r), g = groupOf(r, s);
     // 묶음의 다른 노선이 실시간을 받았으면 이 노선 시간표는 같은 운행을 겹쳐 적은 것: 빈 시간표(오늘 운행은 있음)만 남긴다
-    if (!Array.isArray(results[key]) && groupTracked.has(g)) { scheduled[key] = []; continue; }
+    // 실시간을 받은 가지에 달리는 버스가 하나도 없으면(빈 가지를 조회했을 수 있음) 못 받은 가지의 시간표를 그대로 둔다: 실제 버스를 놓치지 않게
+    if (!Array.isArray(results[key]) && groupRun.has(g)) { scheduled[key] = []; continue; }
     const a = arrivals(e, ord, now, Math.max(180, 1560 - now), today).slice(0, 12);
     const lead = offsetAt(e.p, ord) - offsetAt(e.p, 0); // 기점에서 이 정류장까지 걸리는 분 (시간표)
     // 시간표는 기점 출발 시각으로만: 정류장 도착 = 기점 출발 + 시간표 소요 × 실시간 속도 배율

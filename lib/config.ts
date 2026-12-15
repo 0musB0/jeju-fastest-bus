@@ -56,3 +56,4 @@ export const FEEDER_M = 300; // 같은 번호 노선의 종점이 우리 노선 
 export const FEEDER_STOPS = 10; // 탈 정류장이 기점에서 이 정류장 수 안일 때만 들어오는 노선도 실시간 조회 (먼 정류장은 이미 달리는 버스가 먼저 옴)
 export const TURN_MIN = 1; // 들어온 버스가 기점에서 다시 출발하기까지 최소 분 (회차)
 export const FEEDER_LATE_MAX_MIN = 20; // 들어오는 버스가 시간표 출발보다 이보다 늦으면 그 출발은 다른 차가 맡는다고 봄
+export const ACTIVE_MS = 30 * 60_000; // 가지 노선을 고를 때 이 안에 받은 위치에 버스가 있었는지를 본다 (실제로 다니는 가지를 먼저 조회)
