@@ -15,12 +15,14 @@ afterEach(() => { globalThis.fetch = realFetch; });
 let n = 0;
 const call = (qs: string, headers: Record<string, string> = {}) => GET(new Request(`https://a.app/api/plan?${qs}`, { headers: { 'x-forwarded-for': `10.1.0.${++n}`, ...headers } }));
 let busopenCalls = 0;
+const fetched: string[] = [];
 const allRoutes = data<{ id: string; stops: string[] }[]>('routes.json');
 // 요청한 노선의 정류장을 순서대로 주고, 버스는 한 대도 없는 응답
 const mockBusopen = () => {
   busopenCalls = 0;
   globalThis.fetch = (async (url: string) => {
     busopenCalls++;
+    fetched.push(new URL(url).searchParams.get('route')!);
     const stops = allRoutes.find((r) => r.id === new URL(url).searchParams.get('route'))?.stops ?? [];
     const items = stops.map((id, i) => `<item><plateNo>null</plateNo><stationId>${id}</stationId><stationOrd>${i + 1}</stationOrd></item>`).join('');
     return new Response(`<response><header><resultCode>00</resultCode></header><body><items>${items}</items></body></response>`);
@@ -63,10 +65,11 @@ test('출발·도착 좌표로 우리 경로를 찾고, 같은 노선 위치는 
   assert.ok(j.trips.length > 0);
   assert.ok(j.trips.some((t: { legs: { routeIds: string[] }[] }) => t.legs.length === 1));
   assert.ok(Object.values(j.results).every((v) => Array.isArray(v))); // 실시간 조회는 됐고 오는 버스가 없다는 빈 배열
-  const first = busopenCalls;
+  const first = busopenCalls, once = fetched.slice(-first), before = fetched.length;
   assert.ok(first > 0 && first <= 16);
   await call(qs); // 다른 IP, 같은 노선들
-  assert.equal(busopenCalls, first);
+  // 15초 안에 받은 노선은 다시 부르지 않는다. 버스가 없던 가지 대신 아직 안 본 가지를 더 조회할 수는 있다 (lastOk 활동 순서)
+  assert.ok(fetched.slice(before).every((r) => !once.includes(r)));
 });
 
 test('busopen이 실패하면 이유를 담고, 실패는 합치기 캐시에 남지 않아 다음 요청이 다시 부른다', async () => {
