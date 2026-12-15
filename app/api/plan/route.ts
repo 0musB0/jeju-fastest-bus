@@ -218,19 +218,34 @@ export async function GET(req: Request) {
   const nextDay = now >= 720 ? kstDay(date, 1) : today; // 막차 뒤 첫차는 오후면 내일 요일로
   const scheduled: Record<string, number[]> = {}, firstBus: Record<string, number> = {};
   const pending: Record<string, number[]> = {}; // 시간표 버스 중 아직 기점을 떠나지 않은 것 (실시간 위치에 안 보이는 버스)
+  // 같은 번호의 가지 노선들이 시간표 한 장을 통째로 같이 쓰는 일이 많다 (281-1~4가 모두 같은 72회, 360-1·2·6~12가 같은 121회).
+  // 실제 버스는 그중 몇 노선에만 잡히므로, 나머지 노선에도 그 시간표를 그대로 쓰면 오지 않는 "시간표 버스"가 생긴다 (2026-12-15 실측).
+  // 그래서 같은 정류장·같은 시간표를 쓰는 가지 노선을 한 묶음으로 본다: 묶음 중 실시간을 받은 노선이 있으면 못 받은 노선의 시간표는 안 쓰고,
+  // 출발 전 버스는 묶음 전체의 달리는 버스보다 뒤인 것만 남긴다
+  const groupOf = (r: string, s: string) => { const route = routeById.get(r), e = tableOf(route); return e && route ? `${s}|${route.no.split('-')[0]}|${e.t.join(',')}` : ''; };
+  const groupRun = new Map<string, number>(), groupTracked = new Set<string>();
+  for (const [r, s] of allPairs) {
+    const g = groupOf(r, s);
+    if (!g || !Array.isArray(results[`${r}:${s}`])) continue;
+    groupTracked.add(g);
+    const m = rtMin[`${r}:${s}`] ?? [];
+    if (m.length) groupRun.set(g, Math.max(groupRun.get(g) ?? -Infinity, ...m));
+  }
   const done = new Set<string>();
   for (const [r, s] of [...pinPairs, ...pairs, ...laterPairs, ...tripFirst, ...tripLater]) {
     const e = tableOf(routeById.get(r)), ord = routeById.get(r)?.stops.indexOf(s) ?? -1;
     if (!e || ord < 0 || done.has(`${r}:${s}`)) continue;
     done.add(`${r}:${s}`);
     // 낮에 3시간 넘게 비는 노선도 많다(시골·관광지). 3시간 안에 없다고 "운행 끝"으로 보지 않는다.
-    const key = `${r}:${s}`, pc = paceOf(r);
+    const key = `${r}:${s}`, pc = paceOf(r), g = groupOf(r, s);
+    // 묶음의 다른 노선이 실시간을 받았으면 이 노선 시간표는 같은 운행을 겹쳐 적은 것: 빈 시간표(오늘 운행은 있음)만 남긴다
+    if (!Array.isArray(results[key]) && groupTracked.has(g)) { scheduled[key] = []; continue; }
     const a = arrivals(e, ord, now, Math.max(180, 1560 - now), today).slice(0, 12);
     const lead = offsetAt(e.p, ord) - offsetAt(e.p, 0); // 기점에서 이 정류장까지 걸리는 분 (시간표)
     // 시간표는 기점 출발 시각으로만: 정류장 도착 = 기점 출발 + 시간표 소요 × 실시간 속도 배율
     if (a.length) scheduled[key] = a.map((m) => Math.round((m + lead * (pc - 1)) * 10) / 10);
     // 아직 기점을 안 떠난 버스. 이미 달리는 같은 노선 버스보다 먼저 올 수는 없으므로 그보다 이른 것은 뺀다(그 차가 벌써 떠난 것)
-    const running = rtMin[key] ?? [], lastRun = running.length ? Math.max(...running) : -Infinity;
+    const running = rtMin[key] ?? [], lastRun = groupRun.get(g) ?? -Infinity;
     const notYet = a.filter((m) => m > lead && m + lead * (pc - 1) > lastRun);
     const loc = locs.get(r), tracked = !!loc?.ok && Array.isArray(results[key]);
     // 기점에 서 있는 버스와 기점으로 들어오는 버스로 출발 전 버스를 실시간 확인
