@@ -73,8 +73,8 @@ export default function RouteCard({ r, i, at, best, selected, held, pinned, open
             // 모두 "지금부터" 몇 분 뒤 (사용자 요청 2026-11-02: 시각 대신 "N시간 M분 뒤 도착")
             : b ? (b.how === 'realtime' ? <span className="when live">{dur(Math.max(0, b.at))} 뒤 도착<small>실시간</small></span>
               : b.how === 'interval' ? <span className="when">약 {dur(b.at)} 뒤 도착<small>배차 어림</small></span>
-                    : b.how === 'estimate' ? <span className="when">약 {dur(b.at)} 뒤 도착<small>추정</small></span>
-              : <span className="when">{dur(b.at)} 뒤 도착<small>시간표</small></span>)
+              // 실시간으로 안 보이는 버스(기점 출발 전·조회 못 함): 시간표 출발 시각 기준이라 실제로 올지 확인 못 했음을 밝힌다 (Mus 2026-12-15)
+              : <span className="when">{dur(b.at)} 뒤 도착<small>시간표 · 실시간 미확인</small></span>)
             : j === 0 && r.firstBus !== undefined ? <span className="when off">{r.firstBus > kstMinutes(at) ? '첫차 전' : '운행 끝'}<small>첫차 {clock12(r.firstBus)}</small></span>
             : j > 0 && l.ttKnown ? <span className="when off">오늘 더 없음{l.firstMin !== undefined && <small>내일 첫차 {clock12(l.firstMin)}</small>}</span>
             : <span className="when off">{ended ? '막차 지났을 수 있음' : j === 0 && r.noBusNow ? '운행 버스 없음' : '정보 없음'}</span>;

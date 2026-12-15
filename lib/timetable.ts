@@ -1,4 +1,4 @@
-import { MIN_PER_STOP, RUSH_RIDE, SLOW_M } from './config.ts';
+import { MIN_PER_STOP, PACE_HI, PACE_K, PACE_LO, PACE_MIN_TRAVEL, RUSH_RIDE, SLOW_M } from './config.ts';
 // 시간표: bus.jeju.go.kr의 표(주요 정류장 몇 곳의 시각)를 BIS 노선(ID)별로 바꾸고, 정류장 도착 시각을 계산한다. 외부 호출 없음.
 // 요일: 표 제목("평일", "토·공휴일")과 행 비고("토,공휴일 운행 안함", "…(평일)")로 운행마다 요일을 붙인다. 나머지는 매일 운행으로 봄. 동절기 대체 행은 무시함.
 
@@ -262,3 +262,22 @@ export function kstMinutes(now: Date): number {
 
 // 지금 탈 때의 탑승 시간 배율: 평일 퇴근 시간만 1보다 크다 (lib/config.ts RUSH_RIDE)
 export const rideFactor = (now: Date) => (kstDay(now) === WEEKDAY ? RUSH_RIDE[Math.floor(kstMinutes(now) / 60)] ?? 1 : 1);
+
+// 노선의 지금 속도 배율 (1 = 시간표대로, 1.3 = 30% 느림). 시간표는 기점 출발 시각으로만 쓰고, 속도는 실시간 버스 위치로 잰다 (Mus 요청 2026-12-15).
+// 달리는 버스(ords = 0부터 센 순번, 기점에 서 있는 버스는 뺀 것)를 기점에 가까운 차부터 시간표 출발과 순서대로 짝짓고
+// (지금 − 기점 출발) ÷ (시간표상 기점 → 지금 정류장 소요)를 모은다. 시간표보다 PACE_LO배 넘게 빠를 수는 없다고 보고 그런 출발은 건너뛴다.
+// 갓 출발한 버스(소요 PACE_MIN_TRAVEL분 미만)는 기점 출발 지연이 크게 섞여서 짝짓기에만 쓴다. 아무도 못 재면 undefined.
+// 단순화: 출발이 늦은 것(회차 지연)도 느린 것으로 셈. 한 시간표를 여러 가지 노선이 나눠 쓰면 남의 출발과 짝지어 빠르게 나올 수 있다 (PACE_K로 1 쪽으로 당김)
+export function livePace(e: Entry, ords: number[], nowMin: number, day = EVERY_DAY): number | undefined {
+  const deps = e.t.flatMap((t, i) => (((e.m?.[i] ?? EVERY_DAY) & day) !== 0 ? [[t, e.s?.[i] ?? 0], [t - 1440, e.s?.[i] ?? 0]] : []));
+  let limit = Infinity, el = 0, tr = 0;
+  for (const o of [...ords].sort((a, b) => a - b)) {
+    const travel = offsetAt(e.p, o) - offsetAt(e.p, 0);
+    let best = -Infinity;
+    for (const [d, s] of deps) if (d < limit && s <= o && nowMin - d >= travel * PACE_LO && d > best) best = d;
+    if (best === -Infinity) continue;
+    limit = best;
+    if (travel >= PACE_MIN_TRAVEL) (el += nowMin - best), (tr += travel);
+  }
+  return tr ? Math.min(PACE_HI, Math.max(PACE_LO, (el + PACE_K) / (tr + PACE_K))) : undefined;
+}

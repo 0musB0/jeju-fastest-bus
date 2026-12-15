@@ -1,4 +1,4 @@
-import { BOARD_MARGIN_MIN, MIN_PER_STOP, SAME_TRIP_MIN, TRANSFER_MARGIN_MIN } from './config.ts';
+import { BOARD_MARGIN_MIN, SAME_TRIP_MIN, TRANSFER_MARGIN_MIN } from './config.ts';
 
 // 버스 한 번 타는 구간. 모든 분(min) 값은 "지금"으로부터가 아니라 구간 길이다. nextBusesMin만 "지금"부터의 분.
 export type BusLeg = {
@@ -7,7 +7,6 @@ export type BusLeg = {
   timetableMin?: number[]; // ② 시간표: 지금부터 몇 분 뒤 이 정류장에 오는지 (가까운 순)
   pendingMin?: number[]; // 시간표 버스 중 아직 기점을 떠나지 않아 실시간에 안 보이는 것
   untrackedMin?: number[]; // 같은 구간의 가지 노선 중 실시간을 못 받은 노선의 시간표 (실시간을 받은 노선이 있을 때만)
-  estMin?: number; // ①-2 종점 추정: 종점에서 아직 출발 전인 버스가 이 정류장에 닿는 시각 (terminalEstimateMin, 실시간 위치 기반이라 시간표보다 먼저 씀)
   intervalMin?: number; // ③ 배차 간격 (시간표가 없을 때)
   ttKnown?: boolean; // 이 구간의 모든 가지 노선에 시간표가 있다 → 탈 수 있는 버스가 없으면 오늘 더 없는 것 (배차 간격으로 어림하지 않음, 2026-12-10)
   firstMin?: number; // 오늘 더 없을 때 다음 첫차 시각(자정부터 분)
@@ -15,16 +14,12 @@ export type BusLeg = {
   src?: [number, string][]; // 위 분 값마다 어느 노선(routeId)의 버스인지: 화면에 실제로 탈 버스 번호 하나만 보여줌
 };
 export type Candidate = { legs: BusLeg[]; walkAfterMin: number };
-export type WaitSource = 'realtime' | 'timetable' | 'estimate' | 'unknown';
-
-// 종점 추정: 종점으로 들어오는 앞 운행 버스가 종점까지 stopsToTerminal 정류장 남았고, 종점에서 우리 정류장까지 stopsFromTerminal 정류장이면
-// 지금부터 이 정류장에 닿는 분. 단순화: 종점 회차(대기) 시간은 0으로 보고 정류장당 평균 소요만 씀
-export const terminalEstimateMin = (stopsToTerminal: number, stopsFromTerminal: number) => (stopsToTerminal + stopsFromTerminal) * MIN_PER_STOP;
+export type WaitSource = 'realtime' | 'timetable' | 'unknown';
 
 // 목적지 도착까지 지금부터 몇 분인지. 대기를 추정할 수 없으면 null (순위 맨 뒤).
 // boards: 구간마다 버스에 타는 시각(지금부터 분), 정류장에 닿는 시각, 그 값을 어떻게 얻었는지 (화면에 환승 버스 도착을 보여줌)
 // next = 환승 구간에서 이 버스를 놓치면 다음 버스(지금부터 분). last = 시간표상 오늘 마지막 버스(놓치면 내일)
-export type Board = { at: number; atStop: number; how: 'realtime' | 'timetable' | 'interval' | 'estimate'; next?: number; last?: true };
+export type Board = { at: number; atStop: number; how: 'realtime' | 'timetable' | 'interval'; next?: number; last?: true };
 export function arrivalMin(c: Candidate): { min: number; source: WaitSource; boards: Board[] } | null {
   let t = 0;
   const boards: Board[] = [];
@@ -49,16 +44,10 @@ export function arrivalMin(c: Candidate): { min: number; source: WaitSource; boa
     // 실시간을 못 받은 가지 노선은 그 노선 시간표대로 (조회 칸 밖이라 버스가 안 보였을 뿐 오는 버스를 버리지 않게)
     const loose = live ? leg.untrackedMin?.find(canBoard) : undefined;
     const scheduled = after === undefined ? loose : loose === undefined ? after : Math.min(after, loose);
-    // 종점 추정은 시간표보다 정확하다 (실시간 위치로 잰 값). 실시간 버스가 없는 첫 구간에서만 쓴다
-    const est = i === 0 && bus === undefined && leg.estMin !== undefined && canBoard(leg.estMin) ? leg.estMin : undefined;
     let board: number;
     let how: Board['how'] = 'timetable';
     if (bus !== undefined && (i > 0 || !(pend !== undefined && pend < bus))) (board = bus), (how = 'realtime');
-    else if (est !== undefined) {
-      board = est;
-      how = 'estimate';
-      source = 'estimate';
-    } else if (pend !== undefined) {
+    else if (pend !== undefined) {
       board = pend;
       source = 'timetable';
     } else if (scheduled !== undefined) {

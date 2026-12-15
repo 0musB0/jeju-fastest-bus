@@ -1,5 +1,5 @@
 import { legFare, routeFare, type Route } from './odsay.ts';
-import { MIN_PER_STOP } from './config.ts';
+import { FEEDER_LATE_MAX_MIN, MIN_PER_STOP, TURN_MIN } from './config.ts';
 import type { Trip } from './direct.ts';
 // 제주 버스정보(busopen) BusLocation 응답(XML) 해석. 외부 호출 없음.
 // 응답은 노선의 모든 정류장을 순서대로 주고, 버스가 있는 정류장에만 plateNo가 붙는다.
@@ -39,6 +39,25 @@ function ahead(loc: { stationId: string; ord: number; bus: boolean }[], stationI
   return away.sort((a, b) => a - b);
 }
 
+// 기점을 아직 안 떠난 버스(시간표 pending)를 실시간으로 확인한다. 기점으로 들어오는 같은 번호 버스(302-1이 제주대에 닿아 302-4로 다시 출발하듯
+// 방향만 바뀌는 차)가 기점에 닿는 시각(feeder, 지금부터 분, 가까운 순)을 시간표 출발과 순서대로 짝짓는다.
+// 출발 = max(시간표 출발, 들어오는 차 도착 + 회차 TURN_MIN). 들어오는 차가 시간표 출발보다 FEEDER_LATE_MAX_MIN 넘게 늦으면 그 출발은 다른 차(차고지)가 맡는다고 보고 넘긴다.
+// parked = 이미 기점에 서 있는 버스 수 (가장 이른 출발부터 맡음). 짝지은 출발은 live(실시간 확인), 나머지는 rest(시간표 출발, 실시간 미확인).
+// pend = 시간표상 이 정류장에 오는 분(지금부터, 가까운 순), lead = 기점 → 이 정류장 시간표 소요, pace = 실시간 속도 배율 (lib/timetable.ts livePace)
+// 단순화: 들어오는 차 한 대가 같은 기점에서 출발하는 가지 노선 여럿에 다 짝지어질 수 있다 (구간에서 가장 이른 값을 쓰므로 조금 이르게 나올 수 있음)
+export function viaFeeder(pend: number[], lead: number, pace: number, parked: number, feeder: number[]): { live: number[]; rest: number[] } {
+  const live: number[] = [], rest: number[] = [];
+  let j = 0;
+  pend.forEach((m, k) => {
+    const dep = m - lead;
+    if (k < parked) return live.push(dep + lead * pace);
+    const f = feeder[j];
+    if (f !== undefined && f <= dep + FEEDER_LATE_MAX_MIN) (j++, live.push(Math.max(dep, f + TURN_MIN) + lead * pace));
+    else rest.push(dep + lead * pace);
+  });
+  return { live, rest };
+}
+
 // 배차 간격 추정: 노선 한 방향을 다 도는 시간 ÷ 지금 그 노선에 있는 버스 수. 버스가 없으면 undefined.
 // 단순화: 시간표가 없어 운행 중인 버스 수로 간격을 추정함, 시간표를 구하면 교체
 export function headwayMin(loc: { bus: boolean }[]): number | undefined {
@@ -49,8 +68,7 @@ export function headwayMin(loc: { bus: boolean }[]): number | undefined {
 export type PlanResults = Record<string, number[] | { error: string }>;
 export type Headways = Record<string, number>;
 // 시간표: "노선:정류장" → 지금부터 몇 분 뒤 오는지 / 오늘 운행이 끝났으면 첫차 시각(자정부터 분)
-// estMin: 종점 추정 (출발지가 노선 첫 정류장일 때 이 정류장에 닿는 분, lib/eta.ts terminalEstimateMin)
-export type Schedules = { rtMin?: Record<string, number[]>; scheduled?: Record<string, number[]>; pending?: Record<string, number[]>; firstBus?: Record<string, number>; estMin?: Record<string, number> };
+export type Schedules = { rtMin?: Record<string, number[]>; scheduled?: Record<string, number[]>; pending?: Record<string, number[]>; firstBus?: Record<string, number> };
 
 // 서버에 보낼 "노선:정류장" 쌍. first = 첫 버스(실시간 대상), 아니면 환승 버스(시간표만 씀).
 // ODsay 구간 → "노선:탈 정류장:내릴 정류장". 서버가 우리 노선 데이터에서 그 노선이 두 정류장에 차례로 서는지 확인한다.
@@ -92,8 +110,6 @@ export function applyRealtime(route: Route, results: PlanResults, headways: Head
       const firsts = ride.routeIds.flatMap((id) => sched.firstBus?.[ttOf(id)] ?? []);
       if (firsts.length) Object.assign(next, { firstMin: Math.min(...firsts) });
     }
-    const est = ride.routeIds.map((id) => sched.estMin?.[`${id}:${ride.stationId}`]).filter((v): v is number => v !== undefined);
-    if (est.length) Object.assign(next, { estMin: Math.min(...est) });
     // 단순화: 이 구간의 정류장당 평균 소요(탑승 시간 ÷ 정류장 수)를 버스가 오는 길에도 씀, 신호·정차 편차는 무시
     const perStop = ride.stops > 0 && leg.rideMin > 0 ? leg.rideMin / ride.stops : MIN_PER_STOP;
     const found = ride.routeIds.map((id) => results[`${id}:${ride.stationId}`]).filter(Array.isArray);

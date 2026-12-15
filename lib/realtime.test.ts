@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBusLocation, minsAway, stopsAway, fallbackLoc, batchTimeout, coalesced } from './realtime.ts';
+import { viaFeeder, parseBusLocation, minsAway, stopsAway, fallbackLoc, batchTimeout, coalesced } from './realtime.ts';
 
 const item = (id: string, ord: number, plate = 'null') => `<item><plateNo>${plate}</plateNo><stationId>${id}</stationId><stationOrd>${ord}</stationOrd></item>`;
 const xml = `<response><header><resultCode>00</resultCode></header><body><items>${[
@@ -158,14 +158,17 @@ test('coalesced: 같은 키는 한 번만 부르고, 실패·만료 뒤에는 �
   await assert.rejects(boom()); // 예외도 남지 않음
 });
 
-test('종점 추정 연결: schedules.estMin이 첫 구간 estMin으로 들어가고 추정 시각이 "추정"으로 계산된다', async () => {
-  const { arrivalMin } = await import('./eta.ts');
-  const ride = { busNos: ['365'], routeIds: ['405136501'], stationId: '405000153', from: '공항', to: '시청', stops: 4 };
-  const r0 = { candidate: { legs: [{ walkBeforeMin: 2, rideMin: 10 }], walkAfterMin: 3 }, rides: [ride], fare: 0, odsayMin: 15 };
-  const r = applyRealtime(r0, {}, {}, { estMin: { '405136501:405000153': 7.5 } });
-  assert.equal(r.candidate.legs[0].estMin, 7.5);
-  const eta = arrivalMin(r.candidate)!;
-  assert.deepEqual({ min: eta.min, how: eta.boards[0].how, source: eta.source }, { min: 20.5, how: 'estimate', source: 'estimate' });
+// 302 제주대(2026-12-15): 302-4는 제주대가 기점이라 출발 전에는 실시간에 안 보인다. 제주대로 들어오는 302-1 버스로 확인한다
+test('viaFeeder: 들어오는 버스가 시간표 출발보다 늦으면 그 도착 + 회차 1분에 출발, 이르면 시간표 출발, 속도 배율은 기점→정류장 소요에만', () => {
+  // 이 정류장까지 시간표 소요(lead) 2분. 출발 3·18·33분 뒤 (정류장 도착 5·20·35). 들어오는 버스 6분·19분 뒤 기점 도착, 속도 1.5배
+  const { live, rest } = viaFeeder([5, 20, 35], 2, 1.5, 0, [6, 19]);
+  assert.deepEqual(live, [10, 23]); // 7분(6+1) 출발 + 3 → 10분, 18분 출발인데 들어오는 차 19+1=20분 → 23분
+  assert.deepEqual(rest, [33 + 3]); // 짝 없는 출발은 시간표 출발 + 소요 × 배율
+});
+test('viaFeeder: 기점에 서 있는 차는 가장 이른 출발을 맡고, 너무 늦게 오는 차(20분 넘게)는 다음 출발과 짝짓는다', () => {
+  const { live, rest } = viaFeeder([3, 13, 40], 0, 1, 1, [35]);
+  assert.deepEqual(live, [3, 40]); // 서 있는 차 3분, 35분 뒤 들어오는 차는 13분 출발엔 22분 늦어 40분 출발과
+  assert.deepEqual(rest, [13]);
 });
 
 test('실시간 우선: 같은 노선의 출발 전(pending) 버스가 실시간 버스보다 이르면 시간표가 틀린 것이라 뺀다, 다른 가지는 남김', () => {
