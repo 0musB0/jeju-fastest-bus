@@ -43,6 +43,7 @@ export const ONBUS_SPEED_MS = 3; // 이보다 느리면(걷는 중·정류장 �
 export const ONBUS_NEAR_M = 50; // 노선 선에서 이 거리 + GPS 정확도 안이어야 그 노선 위에 있다고 본다
 export const ONBUS_STOPS = 1; // 내 위치와 버스 위치가 이 정류장 수 안이면 겹친다
 export const ONBUS_HEADING_DEG = 90; // 내 진행 방향과 노선 방향이 이보다 어긋나면 반대 방향 노선으로 본다
+export const ONBUS_CONFIRM_MS = 6000; // 탄 버스 후보가 처음 나오면 이만큼 뒤 한 번 더 물어, 같은 번호가 또 나오면 확신으로 본다 (자동 출발지 설정 조건)
 export const ONBUS_MAX_ROUTES = 10; // 실시간을 조회할 후보 노선 수 (가까운 순)
 
 // 실시간 속도 배율 (lib/realtime.ts movedPace): 최근 PACE_WINDOW_MS 동안 그 노선 버스가 정류장을 옮긴 실제 시간 ÷ 시간표 소요.

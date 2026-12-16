@@ -8,6 +8,8 @@ import RouteMap from './RouteMap';
 import { useMyLocation } from './useMyLocation';
 import { usePlanner } from './usePlanner';
 import { useOnBus } from './useOnBus';
+import { moving } from '@/lib/onbus';
+import { ONBUS_NOTE } from './usePlanner';
 import type { Place } from '@/lib/storage';
 
 // 구글 애드센스 광고 1자리(결과 아래). 게시자 ID와 광고 단위 ID가 둘 다 있을 때만 나온다.
@@ -20,9 +22,14 @@ function Ad() {
 export default function Home() {
   const [from, setFrom] = useState<Place | null>(null);
   const [to, setTo] = useState<Place | null>(null);
-  const { me, meRef, heading } = useMyLocation(!!(from && to)); // 경로 지도가 떠 있는 동안만 GPS
+  // 위치 권한을 이미 허락한 사람은 앱을 열자마자 GPS를 받아 버스 안인지 바로 본다 (권한을 새로 묻지는 않음). 그 외엔 경로 지도가 뜬 동안만.
+  const [geo, setGeo] = useState(false);
+  useEffect(() => { navigator.permissions?.query({ name: 'geolocation' }).then((p) => setGeo(p.state === 'granted')).catch(() => {}); }, []);
+  const { me, meRef, heading } = useMyLocation(geo || !!(from && to), !!(from && to));
   const { failed, retry, routes, at, msg, rtWhy, held, pin, setSelKey, sel, walkMin, walkPath, walkFirst, walkSel, busAt, toggleFollow, rideFrom } = usePlanner({ from, to, setFrom, setTo, meRef });
-  const onBus = useOnBus(!!(from && to) && !pin && !held, !!me, meRef); // 따라가는 중이 아닐 때만 "지금 타고 계신 버스" 칩
+  const { buses: onBus, sure } = useOnBus(!pin && !held, !!me && moving(me), meRef); // 따라가는 중이 아닐 때만 "지금 타고 계신 버스" 칩 (도착지를 고르기 전에도)
+  // 출발지를 아직 안 골랐고 같은 버스가 두 번 연속 잡히면 그 버스의 다음 정류장을 출발지로 자동 설정 (다른 곳으로 바꾸면 그만)
+  useEffect(() => { if (!from && sure.length === 1) rideFrom(sure[0]); }, [sure]); // eslint-disable-line react-hooks/exhaustive-deps
   const rtDown = !!rtWhy; // 실시간 서버가 응답하지 않아 시간표로만 계산했는지
   const [opened, setOpened] = useState<string[]>([]); // 버스 번호를 다 펼친 경로 구간
   return (
@@ -61,15 +68,15 @@ export default function Home() {
       )}
       {from && to && walkSel && <RouteMap from={from} to={to} rides={[]} walkPath={walkPath} me={me} heading={heading} />}
       {from && to && !walkSel && routes[sel] && <RouteMap from={from} to={to} rides={routes[sel].rides} bus={busAt(routes[sel])} me={me} heading={heading} />}
-      {onBus.length > 0 && (
+      {onBus.some((b) => from?.address !== ONBUS_NOTE(b.no)) && (
         <div className="onbus" role="group" aria-label="지금 타고 있는 버스">
           <div className="muted">지금 버스에 타고 계세요? 타고 있는 버스를 누르면 그 버스의 다음 정류장에서 출발하는 경로를 찾아요.</div>
           <div className="chips">
-            {onBus.map((b) => <button key={`${b.no}|${b.next.id}`} type="button" className="follow" onClick={() => rideFrom(b)}>{b.no}번 · {b.to} 방면</button>)}
+            {onBus.filter((b) => from?.address !== ONBUS_NOTE(b.no)).map((b) => <button key={`${b.no}|${b.next.id}`} type="button" className="follow" onClick={() => rideFrom(b)}>{b.no}번 · {b.to} 방면</button>)}
           </div>
         </div>
       )}
-      {from?.address?.endsWith('탄 버스의 다음 정류장') && <p className="muted">{from.address}에서 출발하는 경로예요. 그 버스로 가는 경로가 있으면 따라가는 경로로 먼저 보여드려요.</p>}
+      {from?.address?.endsWith('탄 버스의 다음 정류장') && <p className="muted">{from.address}에서 출발하는 경로예요. 그 버스로 가는 경로가 있으면 따라가는 경로로 먼저 보여드려요. 버스를 타신 게 아니면 출발지를 바꿔 주세요.</p>}
       {routes.map((r, i) => {
         const key = routeKey(r);
         return <RouteCard key={key} r={r} i={i} at={at!} best={i === 0 && !!r.eta && !walkFirst} selected={i === sel && !walkSel} held={held} pinned={pin === key} opened={opened}

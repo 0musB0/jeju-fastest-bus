@@ -2,9 +2,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { drift, type Me } from '@/lib/onbus';
 
-// 내 위치(GPS)와 향한 방향(나침반). 지도가 떠 있는 동안(active)만 받는다.
+// 내 위치(GPS)와 향한 방향(나침반). GPS는 active일 때, 나침반은 compass일 때만 받는다 (아이폰은 나침반 권한을 화면을 누를 때 물어서, 지도가 없을 땐 끈다).
 // me = 지도와 '탔는지' 판단에 쓰는 GPS 위치(acc = 정확도 m, speed = m/초, hdg = 진행 방향°. 폰이 안 주면 위치 변화로 잼), meRef = 같은 값 (계산 함수가 최신값을 읽도록), heading = 북쪽 0°, 시계 방향
-export function useMyLocation(active: boolean) {
+export function useMyLocation(active: boolean, compass = active) {
   const [me, setMe] = useState<Me | undefined>(undefined);
   const meRef = useRef<Me | undefined>(undefined)
   const anchor = useRef<{ lat: number; lng: number; t: number } | null>(null), derived = useRef<{ speed: number; hdg?: number } | undefined>(undefined);
@@ -34,7 +34,7 @@ export function useMyLocation(active: boolean) {
   // 나침반: 서 있을 때도 폰이 향한 방향. 아이폰은 webkitCompassHeading, 안드로이드는 deviceorientationabsolute의 alpha
   // 아이폰은 권한을 화면을 누를 때만 물을 수 있어서, 지도가 뜬 뒤 첫 터치에 묻는다
   useEffect(() => {
-    if (!active || typeof DeviceOrientationEvent === 'undefined') return;
+    if (!compass || typeof DeviceOrientationEvent === 'undefined') return;
     let last = -999, t = 0;
     const on = (e: DeviceOrientationEvent & { webkitCompassHeading?: number }) => {
       const h = e.webkitCompassHeading ?? (e.absolute && e.alpha != null ? 360 - e.alpha : undefined);
@@ -47,6 +47,6 @@ export function useMyLocation(active: boolean) {
     const tap = () => ask?.().then((r) => r === 'granted' && start()).catch(() => {});
     if (ask) window.addEventListener('pointerdown', tap, { once: true }); else start();
     return () => { window.removeEventListener('pointerdown', tap); window.removeEventListener('deviceorientationabsolute', on as EventListener); window.removeEventListener('deviceorientation', on as EventListener); };
-  }, [active]);
+  }, [compass]);
   return { me, meRef, heading };
 }
