@@ -23,8 +23,8 @@
 ```
 app/page.tsx          화면 조립(클라이언트, 약 75줄): 출발·도착 칸 + 지도 + 경로 카드 목록 + 안내 글 + 결과 아래 애드센스 1자리(NEXT_PUBLIC_ADSENSE_CLIENT·_SLOT 둘 다 있을 때만). 상태·계산은 아래 hook에 있음
 app/usePlanner.ts     길찾기 상태와 계산 전부: 장소 검색 → ODsay 직접 호출 → /api/plan → rankRoutes → 표시, 20초(REFRESH_MS)마다 lite 재계산(탭 복귀·bfcache·online 때 20초 넘게 묵었으면 즉시, 5분(RESEARCH_MS) 넘으면 새 검색, 갱신 실패는 failed로 화면에 알림), "이 경로로 갈게요" 따라가기·탄 뒤 고정·저장 복원(localStorage)
-app/useMyLocation.ts  GPS 위치(속도·진행 방향 포함, 폰이 안 주면 위치 변화로 잼)·나침반 방향 (지도가 뜬 동안만)
-app/useOnBus.ts       "지금 타고 계신 버스" 후보: 움직이는 중이고 따라가는 중이 아닐 때 20초마다 /api/plan?me=…를 불러 칩 목록을 돌려줌. 칩을 누르면 usePlanner rideFrom(그 버스의 다음 정류장을 출발지로 검색, 그 버스를 타는 경로가 있으면 따라가기로 고정)
+app/useMyLocation.ts  GPS 위치(속도·진행 방향 포함, 폰이 안 주면 위치 변화로 잼)·나침반 방향. GPS는 위치 권한이 이미 허락돼 있으면 앱을 열 때부터, 아니면 경로 지도가 뜬 동안만(나침반은 지도가 뜰 때만)
+app/useOnBus.ts       "지금 타고 계신 버스" 후보: 움직이는 중(첫 GPS 속도가 잡히면 바로)이고 따라가는 중이 아닐 때 조회, 후보가 나오면 6초(ONBUS_CONFIRM_MS) 뒤 한 번 더 물어 같은 번호가 또 나오면 sure → 출발지가 비어 있으면 page.tsx가 rideFrom으로 자동 설정, 이후 20초마다 /api/plan?me=…를 불러 칩 목록을 돌려줌. 칩을 누르면 usePlanner rideFrom(그 버스의 다음 정류장을 출발지로 검색, 그 버스를 타는 경로가 있으면 따라가기로 고정)
 app/PlacePicker.tsx   출발·도착 칸: 장소 검색, 현재 위치, 지도에서 고르기, 즐겨찾기(localStorage, 도착지만)
 app/RouteCard.tsx     경로 카드 하나 = 시간 막대(Bar) + 세로 줄(고른 카드만 전부) + 따라가기 버튼 (그리기만)
 app/saved.ts          브라우저 저장소 읽기(loadTrip·loadPinned), 값 검증은 lib/storage.ts
